@@ -67,6 +67,10 @@ Room names in the photos have been swapped for generic ones.
 
 The [Home Assistant dashboard](homeassistant/README.md#the-dashboard), with [paste-ready YAML](homeassistant/dashboard.yaml).
 
+| Runtime and settings | Rooms it holds | Ceiling fans |
+|---|---|---|
+| ![Runtime charts and settings](docs/images/ha-dashboard-use.jpg) | ![Room switches](docs/images/ha-dashboard-rooms.jpg) | ![Fan history and log](docs/images/ha-dashboard-fans.jpg) |
+
 ## What's here
 
 | Path | What |
