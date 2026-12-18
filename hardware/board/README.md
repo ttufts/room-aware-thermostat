@@ -12,7 +12,7 @@ printed on the board.
 | `assembly/` | Builds the interactive soldering guide |
 
 ## Building it
-- Interactive soldering guide: [`docs/assembly/index.html`](../../docs/assembly/index.html) (download it and open it in a browser)
+- Interactive soldering guide: [open it in your browser](https://ttufts.github.io/room-aware-thermostat/assembly/) (source: [`docs/assembly/`](../../docs/assembly/))
 - Whole build, start to finish: [`docs/BUILD.md`](../../docs/BUILD.md)
 - Every part: [`bom.csv`](bom.csv). What the fab places: `jlc/thermostat_jlc_bom.csv`
 - The guide is generated: fill the zones on a copy of the board, then run `assembly/gen_board_map.py` and

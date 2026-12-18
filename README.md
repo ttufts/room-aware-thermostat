@@ -30,7 +30,7 @@ or Home Assistant goes away, it carries on with its own sensor, saved setpoints 
 ## Building one
 
 - **[Build guide](docs/BUILD.md)**: ordering, soldering, bench tests, harness, firmware, case and installation
-- **[Interactive soldering guide](docs/assembly/index.html)**: download it and open it in a browser
+- **[Interactive soldering guide](https://ttufts.github.io/room-aware-thermostat/assembly/)**: every part on a zoomable map of the board, step by step
 - **[Bill of materials](docs/BOM.md)**
 - **[Home Assistant setup](homeassistant/README.md)**: room helpers, and the optional alerts and dashboard
 - **Using an AI coding agent?** Have it read [AGENTS.md](AGENTS.md) first

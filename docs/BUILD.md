@@ -19,8 +19,8 @@ add the BOM and CPL files from the same folder. The fab then places 23 small par
 
 ## 2. Solder the board
 
-The [**interactive soldering guide**](assembly/index.html) shows every part on a zoomable map of both sides and remembers
-what you've done. GitHub shows its source, so download the file and open it in a browser.
+The [**interactive soldering guide**](https://ttufts.github.io/room-aware-thermostat/assembly/) shows every part on a
+zoomable map of both sides and remembers what you've done.
 
 The front faces the wall and has "THERMOSTAT BASE rev B" on it. The back faces the touch panel.
 
