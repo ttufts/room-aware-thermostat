@@ -10,7 +10,22 @@ automations. **It's an example you have to edit first.** Run unedited, it will f
 | I want | Do |
 |---|---|
 | A working thermostat with room sensors | Part 1 |
+| Just the dashboard | Part 1, then paste [`dashboard.yaml`](dashboard.yaml) |
 | Phone alerts, the dashboard, and several sensors per room | Parts 1, 2 and 3 |
+
+## The dashboard
+
+![The dashboard in Home Assistant](../docs/images/ha-dashboard.jpg)
+
+| Runtime and settings | Rooms it holds | Ceiling fans |
+|---|---|---|
+| ![Runtime charts and settings](../docs/images/ha-dashboard-use.jpg) | ![Room switches](../docs/images/ha-dashboard-rooms.jpg) | ![Fan history and log](../docs/images/ha-dashboard-fans.jpg) |
+
+Room names have been swapped for generic ones. There are two ways to get it:
+
+- **Paste it:** use [`dashboard.yaml`](dashboard.yaml). The steps are at the top of the file. You only need Part 1 first.
+  Cards for things you don't have, such as a door group or fans, will show an error until you delete them.
+- **Let `deploy.py` make it**, along with the alerts (Parts 2 and 3).
 
 ## Part 1: the basics (everyone)
 

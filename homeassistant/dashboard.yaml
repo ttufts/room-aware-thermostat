@@ -1,0 +1,407 @@
+# The "Thermostat" dashboard, for pasting into Home Assistant by hand. deploy.py makes the same one for you.
+#
+# Settings > Dashboards > Add dashboard > New dashboard from scratch. Open it, then: pencil > three dots >
+# Raw configuration editor. Replace everything there with this file.
+#
+# Before you save, change the room names and entity IDs to yours. They're the same ones as in
+# firmware/esphome/common/control.yaml. If you don't have ceiling fans, delete the whole "Ceiling fans" section.
+#
+# Generated from deploy.py: if you change the dashboard there, update this file too.
+title: Thermostat
+views:
+  - title: Thermostat
+    path: hvac
+    icon: mdi:thermostat
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Thermostat
+            icon: mdi:thermostat
+          - type: thermostat
+            entity: climate.thermostat_thermostat
+            features:
+              - type: climate-hvac-modes
+                hvac_modes:
+                  - 'off'
+                  - heat
+                  - cool
+                  - heat_cool
+              - type: climate-fan-modes
+                style: icons
+          - type: tile
+            entity: select.thermostat_control_room
+            name: Regulating to
+            features:
+              - type: select-options
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_heat_not_working
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_heat_not_working
+              name: Heat isn't working
+              color: red
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_cooling_not_working
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_cooling_not_working
+              name: AC isn't cooling
+              color: red
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_freeze_protection_active
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_freeze_protection_active
+              name: Freeze protection on
+              color: red
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_24_vac_lost
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_24_vac_lost
+              name: Furnace power lost
+              color: red
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_filter_due
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_filter_due
+              name: Replace the furnace filter
+              color: red
+          - type: tile
+            entity: binary_sensor.thermostat_ac_locked_out
+            name: AC locked out (cold outside)
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: binary_sensor.thermostat_paused_door_open
+                state: 'on'
+            card:
+              type: tile
+              entity: binary_sensor.thermostat_paused_door_open
+              name: 'Paused: door open'
+              color: amber
+          - type: tile
+            entity: binary_sensor.thermostat_exterior_doors
+            name: Exterior doors
+          - type: tile
+            entity: sensor.thermostat_filter_runtime
+            name: Filter hours
+          - type: button
+            entity: button.thermostat_filter_replaced
+            name: Filter replaced
+            icon: mdi:air-filter
+            tap_action:
+              action: none
+            hold_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.thermostat_filter_replaced
+      - type: grid
+        cards:
+          - type: heading
+            heading: Ceiling fans
+            icon: mdi:ceiling-fan
+          - type: tile
+            entity: input_boolean.thermostat_use_ceiling_fans
+            name: Use ceiling fans
+          - type: tile
+            entity: fan.bedroom_2_ceiling_fan_fan
+            name: Bedroom 2
+            features:
+              - type: fan-speed
+              - type: fan-direction
+          - type: tile
+            entity: fan.main_bedroom_ceiling_fan_fan
+            name: Main Bedroom
+            features:
+              - type: fan-speed
+              - type: fan-direction
+          - type: tile
+            entity: fan.stairs_ceiling_fan_fan
+            name: Stairs
+            features:
+              - type: fan-speed
+              - type: fan-direction
+          - type: entities
+            title: Hands off until (after a manual change)
+            entities:
+              - entity: input_datetime.thermostat_fan_hold_bedroom_2
+                name: Bedroom 2
+              - entity: input_datetime.thermostat_fan_hold_main_bedroom
+                name: Main Bedroom
+              - entity: input_datetime.thermostat_fan_hold_stairs
+                name: Stairs
+          - type: entities
+            title: HA shows a fan wrong? (fixes HA, sends nothing)
+            entities:
+              - type: section
+                label: Bedroom 2
+              - entity: button.bedroom_2_ceiling_fan_direction_is_wrong
+                name: Direction is wrong
+              - entity: button.bedroom_2_ceiling_fan_state_is_wrong
+                name: On/off is wrong
+              - type: section
+                label: Main Bedroom
+              - entity: button.main_bedroom_ceiling_fan_direction_is_wrong
+                name: Direction is wrong
+              - entity: button.main_bedroom_ceiling_fan_state_is_wrong
+                name: On/off is wrong
+              - type: section
+                label: Stairs
+              - entity: button.stairs_ceiling_fan_direction_is_wrong
+                name: Direction is wrong
+              - entity: button.stairs_ceiling_fan_state_is_wrong
+                name: On/off is wrong
+          - type: history-graph
+            title: Fans vs. blower (48 h)
+            hours_to_show: 48
+            entities:
+              - entity: fan.bedroom_2_ceiling_fan_fan
+                name: Bedroom 2
+              - entity: fan.main_bedroom_ceiling_fan_fan
+                name: Main Bedroom
+              - entity: fan.stairs_ceiling_fan_fan
+                name: Stairs
+              - entity: binary_sensor.thermostat_fan_call_g
+                name: Fan (G)
+              - entity: binary_sensor.thermostat_heat_call_w1
+                name: Heat (W1)
+              - entity: binary_sensor.thermostat_cool_call_y1
+                name: Cool (Y1)
+          - type: logbook
+            title: What the fans did
+            hours_to_show: 48
+            target:
+              entity_id:
+                - fan.bedroom_2_ceiling_fan_fan
+                - fan.main_bedroom_ceiling_fan_fan
+                - fan.stairs_ceiling_fan_fan
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Rooms
+            icon: mdi:home-thermometer
+          - type: history-graph
+            title: Last 24 hours
+            hours_to_show: 24
+            entities:
+              - entity: sensor.thermostat_temperature_thermostat
+                name: Thermostat
+              - entity: sensor.thermostat_room_guest_room
+                name: Guest Room
+              - entity: sensor.thermostat_room_living_room
+                name: Living Room
+              - entity: sensor.thermostat_room_office
+                name: Office
+              - entity: sensor.thermostat_room_bedroom_1
+                name: Bedroom 1
+              - entity: sensor.thermostat_room_bedroom_2
+                name: Bedroom 2
+              - entity: sensor.thermostat_room_kitchen
+                name: Kitchen
+              - entity: sensor.thermostat_room_main_bedroom
+                name: Main Bedroom
+              - entity: sensor.outdoor_temperature
+                name: Outside
+          - type: statistics-graph
+            title: Last 30 days (daily min / mean / max of each room)
+            days_to_show: 30
+            period: day
+            chart_type: line
+            stat_types:
+              - mean
+            entities:
+              - sensor.thermostat_temperature_thermostat
+              - sensor.thermostat_room_guest_room
+              - sensor.thermostat_room_living_room
+              - sensor.thermostat_room_office
+              - sensor.thermostat_room_bedroom_1
+              - sensor.thermostat_room_bedroom_2
+              - sensor.thermostat_room_kitchen
+              - sensor.thermostat_room_main_bedroom
+              - sensor.outdoor_temperature
+          - type: history-graph
+            title: Thermostat vs. the room it regulates to (48 h)
+            hours_to_show: 48
+            entities:
+              - entity: climate.thermostat_thermostat
+                name: Thermostat
+              - entity: sensor.thermostat_control_temperature
+                name: Control temperature
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: HVAC use
+            icon: mdi:chart-bar
+          - type: statistics-graph
+            title: Runtime per day (hours)
+            days_to_show: 30
+            period: day
+            chart_type: bar
+            stat_types:
+              - change
+            entities:
+              - entity: sensor.thermostat_heating_runtime
+                name: Heat
+              - entity: sensor.thermostat_cooling_runtime
+                name: Cool
+              - entity: sensor.thermostat_blower_runtime
+                name: Blower
+          - type: statistics-graph
+            title: Runtime per month (hours)
+            days_to_show: 365
+            period: month
+            chart_type: bar
+            stat_types:
+              - change
+            entities:
+              - entity: sensor.thermostat_heating_runtime
+                name: Heat
+              - entity: sensor.thermostat_cooling_runtime
+                name: Cool
+          - type: statistics-graph
+            title: Heating vs. outdoor temperature (per day)
+            days_to_show: 60
+            period: day
+            chart_type: line
+            stat_types:
+              - change
+              - mean
+            entities:
+              - entity: sensor.thermostat_heating_runtime
+                name: Heating hours
+              - entity: sensor.outdoor_temperature
+                name: Outside (mean)
+          - type: statistics-graph
+            title: Cycles per day
+            days_to_show: 30
+            period: day
+            chart_type: bar
+            stat_types:
+              - change
+            entities:
+              - entity: sensor.thermostat_heating_cycles
+                name: Heat
+              - entity: sensor.thermostat_cooling_cycles
+                name: Cool
+          - type: history-graph
+            title: Equipment calls (48 h)
+            hours_to_show: 48
+            entities:
+              - entity: binary_sensor.thermostat_heat_call_w1
+                name: Heat (W1)
+              - entity: binary_sensor.thermostat_cool_call_y1
+                name: Cool (Y1)
+              - entity: binary_sensor.thermostat_fan_call_g
+                name: Fan (G)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Settings
+            icon: mdi:cog
+          - type: entities
+            entities:
+              - switch.thermostat_freeze_protection
+              - number.thermostat_freeze_protection_below
+              - switch.thermostat_ac_lockout_when_cold_outside
+              - number.thermostat_ac_off_below_outside
+              - number.thermostat_fault_after
+              - number.thermostat_filter_change_after
+              - switch.thermostat_circulate_when_rooms_disagree
+              - number.thermostat_all_rooms_condition_beyond
+              - number.thermostat_heat_cool_changeover_delay
+              - number.thermostat_sensor_offset
+          - type: entities
+            title: Door pause
+            entities:
+              - switch.thermostat_pause_when_a_door_is_open
+              - number.thermostat_door_pause_after
+              - entity: binary_sensor.thermostat_exterior_doors
+                name: Exterior doors (any open)
+              - binary_sensor.thermostat_paused_door_open
+          - type: entities
+            title: All rooms holds
+            entities:
+              - entity: switch.thermostat_all_rooms_thermostat
+                name: Thermostat
+              - entity: switch.thermostat_all_rooms_guest_room
+                name: Guest Room
+              - entity: switch.thermostat_all_rooms_living_room
+                name: Living Room
+              - entity: switch.thermostat_all_rooms_office
+                name: Office
+              - entity: switch.thermostat_all_rooms_bedroom_1
+                name: Bedroom 1
+              - entity: switch.thermostat_all_rooms_bedroom_2
+                name: Bedroom 2
+              - entity: switch.thermostat_all_rooms_kitchen
+                name: Kitchen
+              - entity: switch.thermostat_all_rooms_main_bedroom
+                name: Main Bedroom
+          - type: entities
+            title: Bedrooms at night
+            entities:
+              - entity: switch.thermostat_prioritize_bedrooms_at_night
+                name: Prioritize bedrooms at night
+              - entity: time.thermostat_night_starts
+                name: Night starts
+              - entity: time.thermostat_night_ends
+                name: Night ends
+              - entity: binary_sensor.thermostat_bedrooms_prioritized_night
+                name: Prioritizing bedrooms now
+              - type: section
+                label: Bedrooms
+              - entity: switch.thermostat_bedroom_thermostat
+                name: Thermostat
+              - entity: switch.thermostat_bedroom_guest_room
+                name: Guest Room
+              - entity: switch.thermostat_bedroom_living_room
+                name: Living Room
+              - entity: switch.thermostat_bedroom_office
+                name: Office
+              - entity: switch.thermostat_bedroom_bedroom_1
+                name: Bedroom 1
+              - entity: switch.thermostat_bedroom_bedroom_2
+                name: Bedroom 2
+              - entity: switch.thermostat_bedroom_kitchen
+                name: Kitchen
+              - entity: switch.thermostat_bedroom_main_bedroom
+                name: Main Bedroom
+          - type: entities
+            title: Screen
+            entities:
+              - light.thermostat_backlight
+              - number.thermostat_screen_brightness
+              - number.thermostat_screen_dim_brightness
+              - number.thermostat_screen_dim_after
+          - type: entities
+            title: Device
+            entities:
+              - binary_sensor.thermostat_base_board
+              - binary_sensor.thermostat_24_vac_power
+              - sensor.thermostat_wi_fi_signal
+              - sensor.thermostat_uptime
+              - sensor.thermostat_esphome_version
+              - button.thermostat_restart

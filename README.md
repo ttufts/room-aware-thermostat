@@ -63,6 +63,10 @@ Room names in the photos have been swapped for generic ones.
 | ![Assembled base board](docs/images/base-board-assembled.jpg) | ![Board from the fab](docs/images/base-board-top.jpg) |
 | Assembled base board | The board as it arrives, basic parts placed by the fab ([other side](docs/images/base-board-bottom.jpg)) |
 
+![Home Assistant dashboard](docs/images/ha-dashboard.jpg)
+
+The [Home Assistant dashboard](homeassistant/README.md#the-dashboard), with [paste-ready YAML](homeassistant/dashboard.yaml).
+
 ## What's here
 
 | Path | What |
