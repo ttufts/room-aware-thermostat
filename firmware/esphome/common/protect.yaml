@@ -1,0 +1,398 @@
+# Protection, alerts and data: freeze protection, AC outdoor lockout, "not heating/cooling" faults,
+# lost 24 VAC, filter runtime, HVAC runtime/cycle logging, and which rooms "All rooms" holds.
+#
+# Settings are in °F (they're shown and set as °F everywhere), converted to °C where they meet the
+# thermostat.
+#
+# - Freeze protection: if any room (or the thermostat itself) drops below "Freeze protection below",
+#   W1 is forced on in ANY mode, Off included, until the coldest is 2 °F above it.
+# - AC lockout: no Y1 while the outdoor temperature is below "AC off below (outside)" (2 °F hysteresis).
+#   Ignored when the outdoor reading is missing or HA has been gone for 5 minutes.
+# - Door pause: once an exterior door ("Thermostat exterior doors" in HA) has been open for "Door pause
+#   after" minutes, heating, cooling and air mixing stop (min run/off times still apply). Freeze
+#   protection and fan "On" still work. Resumes when the door closes. Ignored while HA is gone.
+# - Bedrooms at night: with "Prioritize bedrooms at night" on, between "Night starts" and "Night ends"
+#   All rooms holds only the rooms ticked "Bedroom", so a warm or cold living room can't stop it heating or
+#   cooling them. If no bedroom has a reading it uses the usual All rooms set. Freeze protection still
+#   watches every room.
+# - Heat/Cool not working: W1 (or Y1) has been on for "Fault after" minutes and the temperature being
+#   served hasn't moved 0.5 °F the right way in that time. Clears when it does, or when the call ends.
+# - 24 VAC lost: the base board is there but the furnace transformer isn't (panel on USB/battery).
+# - Runtimes count only while the base board and 24 VAC are both present, so they're real equipment time.
+#   Totals are total_increasing hours, kept across reboots: HA's long-term statistics turn them into
+#   per-day/week/month runtime.
+
+switch:
+  - platform: template
+    id: freeze_enabled
+    name: Freeze protection
+    icon: mdi:snowflake-thermometer
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: ac_lockout_enabled
+    name: AC lockout when cold outside
+    icon: mdi:snowflake-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: door_pause_enabled
+    name: Pause when a door is open
+    icon: mdi:door-open
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on: [script.execute: update_control]
+    on_turn_off: [script.execute: update_control]
+  # Rooms "All rooms" holds
+  - {platform: template, id: inc_0, name: "All rooms: ${room0}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_1, name: "All rooms: ${room1}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_2, name: "All rooms: ${room2}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_3, name: "All rooms: ${room3}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_4, name: "All rooms: ${room4}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_5, name: "All rooms: ${room5}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_6, name: "All rooms: ${room6}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  - {platform: template, id: inc_7, name: "All rooms: ${room7}", icon: mdi:home-thermometer, entity_category: config, optimistic: true, restore_mode: RESTORE_DEFAULT_ON, on_state: [script.execute: update_control]}
+  # Bedrooms at night
+  - platform: template
+    id: night_beds
+    name: Prioritize bedrooms at night
+    icon: mdi:weather-night
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on: [script.execute: update_control]
+    on_turn_off: [script.execute: update_control]
+  - {platform: template, id: bed_0, name: "Bedroom: ${room0}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room0_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_1, name: "Bedroom: ${room1}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room1_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_2, name: "Bedroom: ${room2}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room2_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_3, name: "Bedroom: ${room3}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room3_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_4, name: "Bedroom: ${room4}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room4_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_5, name: "Bedroom: ${room5}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room5_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_6, name: "Bedroom: ${room6}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room6_bedroom}", on_state: [script.execute: update_control]}
+  - {platform: template, id: bed_7, name: "Bedroom: ${room7}", icon: mdi:bed, entity_category: config, optimistic: true, restore_mode: "RESTORE_DEFAULT_${room7_bedroom}", on_state: [script.execute: update_control]}
+
+number:
+  - platform: template
+    id: freeze_temp_f
+    name: Freeze protection below
+    icon: mdi:snowflake-thermometer
+    entity_category: config
+    unit_of_measurement: °F
+    min_value: 40
+    max_value: 55
+    step: 1
+    initial_value: 50
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: ac_lockout_f
+    name: AC off below (outside)
+    icon: mdi:snowflake-off
+    entity_category: config
+    unit_of_measurement: °F
+    min_value: 40
+    max_value: 70
+    step: 1
+    initial_value: 55
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: fault_minutes
+    name: Fault after
+    icon: mdi:alert-circle-outline
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 10
+    max_value: 120
+    step: 5
+    initial_value: 45
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: changeover_min
+    name: Heat/cool changeover delay
+    icon: mdi:swap-vertical
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 0
+    max_value: 120
+    step: 5
+    initial_value: 30
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: disagree_limit_f
+    name: "All rooms: condition beyond"
+    icon: mdi:home-thermometer
+    entity_category: config
+    unit_of_measurement: °F
+    min_value: 1
+    max_value: 10
+    step: 0.5
+    initial_value: 3
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: door_pause_min
+    name: Door pause after
+    icon: mdi:door-open
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 1
+    max_value: 60
+    step: 1
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: filter_hours
+    name: Filter change after
+    icon: mdi:air-filter
+    entity_category: config
+    unit_of_measurement: h
+    min_value: 50
+    max_value: 1000
+    step: 10
+    initial_value: 300
+    optimistic: true
+    restore_value: true
+
+datetime:
+  - platform: template
+    id: night_start
+    name: Night starts
+    type: time
+    icon: mdi:weather-night
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "20:00:00"
+    on_value: [script.execute: update_control]
+  - platform: template
+    id: night_end
+    name: Night ends
+    type: time
+    icon: mdi:weather-sunny
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "07:00:00"
+    on_value: [script.execute: update_control]
+
+globals:
+  - {id: night_active, type: bool, initial_value: "false"}   # bedrooms are being prioritized right now
+  - {id: freeze_active, type: bool, initial_value: "false"}
+  - {id: freeze_min, type: float, initial_value: "NAN"}   # coldest room, °C
+  - {id: ac_locked, type: bool, initial_value: "false"}
+  - {id: door_paused, type: bool, initial_value: "false"}
+  - {id: control_key, type: int, initial_value: "-1"}     # changes when the room being served changes
+  - {id: heat_fault, type: bool, initial_value: "false"}
+  - {id: cool_fault, type: bool, initial_value: "false"}
+  # Runtime counters, seconds, kept across reboots
+  - {id: heat_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: cool_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: blower_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: heat_cycles, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: cool_cycles, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: filter_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: heat_today_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: cool_today_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: blower_today_s, type: uint32_t, restore_value: true, initial_value: "0"}
+  - {id: today_doy, type: int, restore_value: true, initial_value: "-1"}
+
+script:
+  # Freeze protection and AC lockout. Called from update_control with the coldest room.
+  - id: update_protection
+    then:
+      - lambda: |-
+          const bool ha_gone = (millis() - id(api_last_ok)) > 5 * 60 * 1000UL;
+          bool fz = id(freeze_active);
+          const float tmin = id(freeze_min);
+          const float tf = (id(freeze_temp_f).state - 32.0f) * 5.0f / 9.0f;
+          if (!id(freeze_enabled).state || std::isnan(tmin)) fz = false;
+          else if (tmin < tf) fz = true;
+          else if (tmin > tf + 1.11f) fz = false;
+          bool lk = id(ac_locked);
+          const float out = id(ha_outside).state;
+          const float tl = (id(ac_lockout_f).state - 32.0f) * 5.0f / 9.0f;
+          if (!id(ac_lockout_enabled).state || std::isnan(out) || ha_gone) lk = false;
+          else if (out < tl) lk = true;
+          else if (out > tl + 1.11f) lk = false;
+          if (fz != id(freeze_active) || lk != id(ac_locked)) {
+            if (fz != id(freeze_active)) ESP_LOGW("protect", "Freeze protection %s", fz ? "ON" : "off");
+            if (lk != id(ac_locked)) ESP_LOGI("protect", "AC lockout %s", lk ? "on" : "off");
+            id(freeze_active) = fz;
+            id(ac_locked) = lk;
+            id(apply_relays).execute();
+          }
+
+binary_sensor:
+  # HA group helper "Thermostat exterior doors": on while any listed door is open. Edit the door list in
+  # HA (Settings > Helpers); unavailable door sensors don't count as open.
+  - platform: homeassistant
+    id: ha_doors
+    entity_id: ${doors_entity}
+    internal: true
+    on_state: [script.execute: update_control]
+  - platform: template
+    id: night_active_sensor
+    name: Bedrooms prioritized (night)
+    icon: mdi:bed-clock
+    lambda: return id(night_active);
+  - platform: template
+    id: door_paused_sensor
+    name: Paused (door open)
+    icon: mdi:door-open
+    lambda: return id(door_paused);
+  - platform: template
+    id: freeze_sensor
+    name: Freeze protection active
+    icon: mdi:snowflake-alert
+    device_class: problem
+    lambda: return id(freeze_active);
+  - platform: template
+    id: ac_locked_sensor
+    name: AC locked out
+    icon: mdi:snowflake-off
+    lambda: return id(ac_locked);
+  - platform: template
+    id: heat_fault_sensor
+    name: Heat not working
+    icon: mdi:fire-alert
+    device_class: problem
+    lambda: return id(heat_fault);
+  - platform: template
+    id: cool_fault_sensor
+    name: Cooling not working
+    icon: mdi:snowflake-alert
+    device_class: problem
+    lambda: return id(cool_fault);
+  - platform: template
+    id: power_fault
+    name: 24 VAC lost
+    icon: mdi:power-plug-off
+    device_class: problem
+    lambda: return id(baseboard_ok).state && !id(ac_power).state;
+    filters:
+      - delayed_on: 60s
+  - platform: template
+    id: filter_due
+    name: Filter due
+    icon: mdi:air-filter
+    device_class: problem
+    lambda: return id(filter_s) / 3600.0f >= id(filter_hours).state;
+
+button:
+  - platform: template
+    id: filter_replaced_btn
+    name: Filter replaced
+    icon: mdi:air-filter
+    on_press:
+      - lambda: id(filter_s) = 0;
+      - component.update: filter_runtime
+
+sensor:
+  - platform: template
+    id: heat_runtime
+    name: Heating runtime
+    icon: mdi:fire
+    unit_of_measurement: h
+    device_class: duration
+    state_class: total_increasing
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: return id(heat_s) / 3600.0f;
+  - platform: template
+    id: cool_runtime
+    name: Cooling runtime
+    icon: mdi:snowflake
+    unit_of_measurement: h
+    device_class: duration
+    state_class: total_increasing
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: return id(cool_s) / 3600.0f;
+  - platform: template
+    id: blower_runtime
+    name: Blower runtime
+    icon: mdi:fan
+    unit_of_measurement: h
+    device_class: duration
+    state_class: total_increasing
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: return id(blower_s) / 3600.0f;
+  - platform: template
+    name: Heating cycles
+    icon: mdi:counter
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return id(heat_cycles);
+  - platform: template
+    name: Cooling cycles
+    icon: mdi:counter
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return id(cool_cycles);
+  - platform: template
+    id: filter_runtime
+    name: Filter runtime
+    icon: mdi:air-filter
+    unit_of_measurement: h
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 60s
+    lambda: return id(filter_s) / 3600.0f;
+
+interval:
+  # Runtime counters and the midnight reset of "today".
+  - interval: 1s
+    then:
+      - lambda: |-
+          static bool prev_w = false, prev_y = false;
+          const bool live = id(baseboard_ok).state && id(ac_power).state;
+          const bool w = live && id(relay_w1).state, y = live && id(relay_y1).state, g = live && id(relay_g).state;
+          if (w) { id(heat_s)++; id(heat_today_s)++; }
+          if (y) { id(cool_s)++; id(cool_today_s)++; }
+          if (w || y || g) { id(blower_s)++; id(blower_today_s)++; id(filter_s)++; }
+          if (w && !prev_w) id(heat_cycles)++;
+          if (y && !prev_y) id(cool_cycles)++;
+          prev_w = w; prev_y = y;
+          auto now = id(${clock_id}).now();
+          if (now.is_valid() && now.day_of_year != id(today_doy)) {
+            id(today_doy) = now.day_of_year;
+            id(heat_today_s) = 0; id(cool_today_s) = 0; id(blower_today_s) = 0;
+          }
+
+  # "Heat/Cooling not working": no 0.5 °F progress within "Fault after" minutes of running.
+  - interval: 10s
+    then:
+      - lambda: |-
+          struct Watch { uint32_t start = 0; float base = NAN; int key = -1; };
+          static Watch hw, cw;
+          const bool live = id(baseboard_ok).state && id(ac_power).state;
+          const uint32_t limit = (uint32_t) id(fault_minutes).state * 60000UL;
+          // What the heat is meant to be warming: the served temperature, or the coldest room when only
+          // freeze protection is calling.
+          const bool freeze_only = id(freeze_active) && !id(call_heat);
+          const float th = freeze_only ? id(freeze_min) : id(control_temp).state;
+          const float tc = id(control_temp).state;
+          auto check = [&](Watch &wch, bool running, float t, float dir, bool &fault) {
+            if (!running || std::isnan(t)) { wch = Watch(); fault = false; return; }
+            if (wch.start == 0 || wch.key != id(control_key) || std::isnan(wch.base)) {
+              wch.start = millis(); wch.base = t; wch.key = id(control_key); return;
+            }
+            if ((t - wch.base) * dir >= 0.28f) { wch.start = millis(); wch.base = t; fault = false; return; }
+            if (!fault && millis() - wch.start > limit) {
+              fault = true;
+              ESP_LOGW("protect", "%s: no progress in %u min", dir > 0 ? "Heat" : "Cooling", (unsigned) (limit / 60000));
+            }
+          };
+          check(hw, live && id(relay_w1).state, th, 1.0f, id(heat_fault));
+          check(cw, live && id(relay_y1).state, tc, -1.0f, id(cool_fault));

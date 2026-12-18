@@ -1,0 +1,472 @@
+# Thermostat logic: room temperatures, which room is in control, the climate entity, relay mapping.
+#
+# Room names and entity IDs are set in control.yaml. You shouldn't need to edit this file for your house.
+#
+# Everything is in °C inside (ESPHome's climate works in °C); HA's °F sensors are converted on arrival,
+# and the UI shows °F.
+#
+# Control room: one of the rooms in control.yaml (select "Control room", or long-press a room on the screen).
+# If that room's sensor is unavailable, or HA has been gone for 5 minutes (HA sensors keep their last value
+# when the connection drops), the thermostat uses its own sensor and the screen says so. If no
+# temperature is valid at all, ESPHome's thermostat goes to action OFF and every relay opens.
+#
+# Relays (conventional single-stage gas/electric, one transformer):
+#   heating  -> W1            (the furnace runs its own blower)
+#   cooling  -> Y1 + G
+#   fan "on" -> G, in any mode
+#   "All rooms" with rooms spread wider than the range -> G to mix air (switch "Circulate when rooms disagree")
+
+# Rooms 1-7 read HA template helpers (°F), not sensors directly. A helper with no valid source reads "unknown",
+# which arrives here as NaN and drops the room.
+sensor:
+  - platform: homeassistant
+    id: ha_room1
+    entity_id: ${room1_entity}
+    internal: true
+    filters: &f_to_c
+      - lambda: return (x - 32.0f) * 5.0f / 9.0f;
+    on_value: &room_changed
+      - script.execute: update_control
+  - platform: homeassistant
+    id: ha_room2
+    entity_id: ${room2_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_room3
+    entity_id: ${room3_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_room4
+    entity_id: ${room4_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_room5
+    entity_id: ${room5_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_room6
+    entity_id: ${room6_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_room7
+    entity_id: ${room7_entity}
+    internal: true
+    filters: *f_to_c
+    on_value: *room_changed
+  - platform: homeassistant
+    id: ha_outside
+    entity_id: ${outdoor_entity}
+    internal: true
+    filters: *f_to_c
+
+  # What the thermostat regulates to (the control room, or the fallback).
+  - platform: template
+    id: control_temp
+    name: Control temperature
+    unit_of_measurement: °C
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+
+select:
+  - platform: template
+    id: control_room
+    name: Control room
+    icon: mdi:home-thermometer
+    options: ["${room0}", "${room1}", "${room2}", "${room3}", "${room4}", "${room5}", "${room6}", "${room7}", "All rooms"]
+    initial_option: "${room0}"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: update_control
+
+switch:
+  - platform: template
+    id: mix_enabled
+    name: Circulate when rooms disagree
+    icon: mdi:fan-auto
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_off:
+      - script.execute: update_control
+    on_turn_on:
+      - script.execute: update_control
+
+binary_sensor:
+  - platform: template
+    id: control_fallback
+    name: Using thermostat sensor (fallback)
+    icon: mdi:thermometer-alert
+    entity_category: diagnostic
+  - platform: template
+    name: Heat call (W1)
+    icon: mdi:fire
+    lambda: return id(relay_w1).state;
+  - platform: template
+    name: Cool call (Y1)
+    icon: mdi:snowflake
+    lambda: return id(relay_y1).state;
+  - platform: template
+    name: Fan call (G)
+    icon: mdi:fan
+    lambda: return id(relay_g).state;
+
+globals:
+  - id: api_last_ok
+    type: uint32_t
+    initial_value: "0"
+  - id: call_heat
+    type: bool
+    initial_value: "false"
+  - id: call_cool
+    type: bool
+    initial_value: "false"
+  - id: call_fan
+    type: bool
+    initial_value: "false"
+  - id: call_mix          # "All rooms": circulate air because the rooms disagree
+    type: bool
+    initial_value: "false"
+  - id: all_side          # "All rooms": 1 = serving the coldest room, -1 = the hottest, 0 = neither
+    type: int
+    initial_value: "0"
+  - id: cold_room
+    type: int
+    initial_value: "-1"
+  - id: hot_room
+    type: int
+    initial_value: "-1"
+  - id: last_heat_ms       # millis() heating last ran (0 = not since boot)
+    type: uint32_t
+    initial_value: "0"
+  - id: last_cool_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: changeover_hold    # a room is out of range but the changeover delay is holding it
+    type: bool
+    initial_value: "false"
+
+script:
+  # Pick the temperature the thermostat regulates to.
+  #
+  # One room: that room's temperature (or this thermostat's own, as a fallback).
+  #
+  # "All rooms": every valid ticked room must sit between heat-to and cool-to.
+  # The ESPHome thermostat still does the switching, timers and hysteresis; this only chooses which room
+  # it sees:
+  #   coldest room below heat-to (and nothing too hot)  -> it sees the coldest room   -> heats, but only if
+  #       the hottest room is at least 1 °F under cool-to (else it circulates, so heating doesn't tip it over)
+  #   hottest room above cool-to (and nothing too cold) -> it sees the hottest room   -> cools (same rule)
+  #   both at once (rooms spread wider than the range)  -> circulate air with the fan (G) to even them
+  #       out, and don't heat or cool, unless a room is more than "All rooms: condition beyond" (3 °F)
+  #       past its setpoint; then serve that side (both that far out: the worse one, keeping the current
+  #       side until the other is 1 °F worse)
+  #   in every mode: no cooling within "Heat/cool changeover delay" (30 min) of heating, and vice versa
+  #   all in range                                      -> it finishes the current cycle's overrun,
+  #       then sees the middle of the range and idles
+  # Bedrooms at night (switch "Prioritize bedrooms at night"): between "Night starts" and "Night ends" the
+  # rooms ticked "Bedroom" are used instead of the All rooms set, if any of them has a reading.
+  # Heat-only mode never heats once any room reaches cool-to; cool-only mode never cools once any
+  # room reaches heat-to.
+  - id: update_control
+    mode: queued
+    then:
+      - lambda: |-
+          const float t[8] = {id(local_temp).state, id(ha_room1).state, id(ha_room2).state, id(ha_room3).state,
+                              id(ha_room4).state, id(ha_room5).state, id(ha_room6).state, id(ha_room7).state};
+          size_t idx = id(control_room).active_index().value_or(0);
+          if (idx > 8) idx = 0;
+          // One clock reading for the whole pass. Timestamps are `now`, never later, so `now - stamp`
+          // can't wrap (0 means "not set").
+          const uint32_t now = millis();
+          const uint32_t stamp = now ? now : 1;
+          const bool ha_gone = (now - id(api_last_ok)) > 5 * 60 * 1000UL;
+          const bool inc[8] = {id(inc_0).state, id(inc_1).state, id(inc_2).state, id(inc_3).state,
+                               id(inc_4).state, id(inc_5).state, id(inc_6).state, id(inc_7).state};
+          float v = NAN;
+          bool fallback = false, mix = false, hold = false;
+          int cold_i = -1, hot_i = -1, side = 0;
+
+          // When heating/cooling last ran, for the changeover delay.
+          {
+            auto *c = id(hvac);
+            if (c->action == climate::CLIMATE_ACTION_HEATING) id(last_heat_ms) = stamp;
+            if (c->action == climate::CLIMATE_ACTION_COOLING) id(last_cool_ms) = stamp;
+          }
+          const uint32_t co_ms = (uint32_t) id(changeover_min).state * 60000UL;
+          const bool heat_recent = id(last_heat_ms) != 0 && now - id(last_heat_ms) < co_ms;
+          const bool cool_recent = id(last_cool_ms) != 0 && now - id(last_cool_ms) < co_ms;
+
+          if (idx < 8) {
+            id(night_active) = false;   // bedrooms at night is part of All rooms only
+            v = t[idx];
+            if (idx != 0 && (std::isnan(v) || ha_gone)) { v = t[0]; fallback = true; }
+            // Changeover delay in Heat/Cool: keep the reading just inside the range on the blocked side.
+            auto *c = id(hvac);
+            if (c->mode == climate::CLIMATE_MODE_HEAT_COOL && !std::isnan(v)) {
+              if (heat_recent && v > c->target_temperature_high) { v = c->target_temperature_high; hold = true; }
+              if (cool_recent && v < c->target_temperature_low) { v = c->target_temperature_low; hold = true; }
+            }
+          } else {
+            // Bedrooms at night: between "Night starts" and "Night ends", hold only the ticked bedrooms (if
+            // any of them has a reading), so the living room can't hold them back.
+            const bool bed[8] = {id(bed_0).state, id(bed_1).state, id(bed_2).state, id(bed_3).state,
+                                 id(bed_4).state, id(bed_5).state, id(bed_6).state, id(bed_7).state};
+            bool night = false;
+            if (id(night_beds).state) {
+              auto tm = id(${clock_id}).now();
+              if (tm.is_valid()) {
+                const int m = tm.hour * 60 + tm.minute;
+                const int s = id(night_start).hour * 60 + id(night_start).minute;
+                const int e = id(night_end).hour * 60 + id(night_end).minute;
+                night = s <= e ? (m >= s && m < e) : (m >= s || m < e);
+              }
+              if (night) {
+                bool any = false;
+                for (int i = 0; i < 8; i++)
+                  if (bed[i] && !std::isnan(t[i]) && !(i != 0 && ha_gone)) any = true;
+                night = any;
+              }
+            }
+            if (night != id(night_active)) {
+              ESP_LOGI("control", "Bedrooms at night %s", night ? "ON" : "off");
+              id(night_active) = night;
+            }
+            int n = 0;
+            for (int i = 0; i < 8; i++) {
+              if (!(night ? bed[i] : inc[i]) || std::isnan(t[i]) || (i != 0 && ha_gone)) continue;
+              n++;
+              if (cold_i < 0 || t[i] < t[cold_i]) cold_i = i;
+              if (hot_i < 0 || t[i] > t[hot_i]) hot_i = i;
+            }
+            fallback = ha_gone || (!night && n < 2);   // at night one bedroom with a reading is enough
+            if (n > 0) {
+              auto *c = id(hvac);
+              const float lo = c->target_temperature_low, hi = c->target_temperature_high;
+              const float cold = t[cold_i], hot = t[hot_i];
+              const float too_cold = lo - cold, too_hot = hot - hi;   // > 0 = out of range
+              const float STICK = 0.55f;                              // 1 °F
+              side = id(all_side);
+              if (c->mode == climate::CLIMATE_MODE_HEAT) {
+                side = too_hot >= 0 ? 0 : 1;
+              } else if (c->mode == climate::CLIMATE_MODE_COOL) {
+                side = too_cold >= 0 ? 0 : -1;
+              } else if (too_cold > 0 && too_hot > 0) {
+                // Rooms disagree: heating one pushes the other further out, so just circulate. Only heat or
+                // cool when a room is more than "All rooms: condition beyond" past its setpoint.
+                mix = true;
+                const float lim = id(disagree_limit_f).state * 5.0f / 9.0f;
+                // Once a side is being served, keep at it until that room is 1 °F back inside the limit, so a
+                // room sitting right at the line doesn't short-cycle the furnace.
+                const bool cold_bad = too_cold > lim || (side == 1 && too_cold > lim - STICK);
+                const bool hot_bad = too_hot > lim || (side == -1 && too_hot > lim - STICK);
+                if (cold_bad && hot_bad) {
+                  if (side == 1 && too_hot > too_cold + STICK) side = -1;
+                  else if (side == -1 && too_cold > too_hot + STICK) side = 1;
+                  else if (side == 0) side = too_cold >= too_hot ? 1 : -1;
+                } else if (cold_bad) side = 1;
+                else if (hot_bad) side = -1;
+                else side = 0;
+              } else if (too_cold > 0) {
+                // Heat only if the hottest room has 1 °F of room below cool-to (or the cold room is far out);
+                // otherwise heating would just tip it over and start a heat/cool see-saw.
+                const float lim = id(disagree_limit_f).state * 5.0f / 9.0f;
+                if (too_hot <= -STICK || too_cold > lim || side == 1) side = 1;
+                else { side = 0; mix = true; }
+              } else if (too_hot > 0) {
+                const float lim = id(disagree_limit_f).state * 5.0f / 9.0f;
+                if (too_cold <= -STICK || too_hot > lim || side == -1) side = -1;
+                else { side = 0; mix = true; }
+              } else {
+                // In range: let a running cycle reach its overrun, then idle. Stop early rather than push
+                // another room out of range.
+                const auto act = c->action;
+                if (side == 1 && (act != climate::CLIMATE_ACTION_HEATING || too_hot > -STICK)) side = 0;
+                if (side == -1 && (act != climate::CLIMATE_ACTION_COOLING || too_cold > -STICK)) side = 0;
+              }
+              // Rooms further apart than the range: keep air moving even if nothing is out yet.
+              if (hot - cold > hi - lo) mix = true;
+              // Changeover delay: no cooling within "Heat/cool changeover delay" of heating, and vice versa.
+              if (side == -1 && heat_recent) { side = 0; hold = true; }
+              if (side == 1 && cool_recent) { side = 0; hold = true; }
+              if (c->mode == climate::CLIMATE_MODE_OFF) { mix = false; side = 0; hold = false; }
+              if (side == 1) v = cold;
+              else if (side == -1) v = hot;
+              else v = (lo + hi) / 2.0f;
+              // Heat/Cool modes compare against one setpoint only: hold it just inside so it idles.
+              if (side == 0 && c->mode == climate::CLIMATE_MODE_HEAT) v = std::max(cold, lo + 1.0f);
+              if (side == 0 && c->mode == climate::CLIMATE_MODE_COOL) v = std::min(hot, hi - 1.0f);
+            }
+          }
+          // HA settle: an HA restart marks every room unavailable, then sends them back one at a time, and a
+          // half-loaded set of rooms can look "too cold". When the HA connection or the set of rooms with a
+          // reading changes, keep the previous decision until nothing has changed for 60 s. Boot counts as a
+          // change; with no decision yet, "All rooms" idles until the rooms have loaded (a first pick from one
+          // room could otherwise stick, since a side being served is kept until it's 1 °F back inside).
+          {
+            static uint32_t mask_prev = 0xFFFFFFFF, settle_from = 0;
+            static float v_prev = NAN;
+            static bool fb_prev = false, mix_prev = false, hold_prev = false;
+            uint32_t mask = 0;
+            for (int i = 1; i < 8; i++) if (!std::isnan(t[i])) mask |= 1u << i;
+            if (api::global_api_server != nullptr && api::global_api_server->is_connected()) mask |= 1u;
+            if (ha_gone) mask |= 1u << 8;
+            if (mask != mask_prev) {
+              settle_from = stamp;
+              mask_prev = mask;
+            }
+            if (settle_from != 0 && now - settle_from >= 60000UL) settle_from = 0;
+            if (idx != 0 && settle_from != 0 && !std::isnan(v_prev)) {
+              v = v_prev; fallback = fb_prev; mix = mix_prev; hold = hold_prev;
+              side = id(all_side); cold_i = id(cold_room); hot_i = id(hot_room);
+            } else if (idx == 8 && settle_from != 0) {
+              auto *c = id(hvac);
+              const float lo = c->target_temperature_low, hi = c->target_temperature_high;
+              side = 0; mix = false; hold = false;
+              v = c->mode == climate::CLIMATE_MODE_HEAT ? lo + 1.0f
+                : c->mode == climate::CLIMATE_MODE_COOL ? hi - 1.0f : (lo + hi) / 2.0f;
+            } else {
+              v_prev = v; fb_prev = fallback; mix_prev = mix; hold_prev = hold;
+            }
+          }
+          // Door pause: a door open for "Door pause after" minutes. Feed the thermostat a temperature inside
+          // the range so it idles the normal way (min run/off times kept), and stop air mixing.
+          {
+            static uint32_t open_since = 0;
+            const bool door_open = id(door_pause_enabled).state && !ha_gone && id(ha_doors).has_state() &&
+                                   id(ha_doors).state;
+            if (!door_open) open_since = 0;
+            else if (open_since == 0) open_since = stamp;
+            const bool paused = door_open && now - open_since >= (uint32_t) id(door_pause_min).state * 60000UL;
+            if (paused != id(door_paused)) {
+              ESP_LOGI("control", "Door pause %s", paused ? "ON" : "off");
+              id(door_paused) = paused;
+            }
+            auto *c = id(hvac);
+            if (paused && c->mode != climate::CLIMATE_MODE_OFF) {
+              const float lo = c->target_temperature_low, hi = c->target_temperature_high;
+              if (c->mode == climate::CLIMATE_MODE_HEAT) v = lo + 1.0f;
+              else if (c->mode == climate::CLIMATE_MODE_COOL) v = hi - 1.0f;
+              else v = (lo + hi) / 2.0f;
+              mix = false;
+              side = 0;
+            }
+          }
+          id(changeover_hold) = hold && !id(door_paused);
+          id(all_side) = side;
+          id(cold_room) = cold_i;
+          id(hot_room) = hot_i;
+          id(control_key) = idx < 8 ? (int) idx * 2 + (fallback ? 1 : 0) : 100 + (side == 1 ? cold_i : side == -1 ? hot_i + 10 : 0);
+          // Freeze protection looks at every room, included or not.
+          float tmin = NAN;
+          for (int i = 0; i < 8; i++) {
+            if (std::isnan(t[i]) || (i != 0 && ha_gone)) continue;
+            if (std::isnan(tmin) || t[i] < tmin) tmin = t[i];
+          }
+          id(freeze_min) = tmin;
+          id(update_protection).execute();
+          const bool want_mix = mix && id(mix_enabled).state;
+          if (want_mix != id(call_mix)) { id(call_mix) = want_mix; id(apply_relays).execute(); }
+          id(control_fallback).publish_state(fallback);
+          id(control_temp).publish_state(v);
+      - script.execute: ui_refresh
+
+  # Relays from the thermostat's current call. The W1/Y1 interlock is also in the switch config.
+  - id: apply_relays
+    then:
+      - lambda: |-
+          // Freeze protection heats in any mode; the AC lockout (and freeze protection) block cooling.
+          const bool heat = (id(call_heat) && !id(call_cool)) || id(freeze_active);
+          const bool cool = id(call_cool) && !id(call_heat) && !id(ac_locked) && !id(freeze_active);
+          if (!heat) id(relay_w1).turn_off();
+          if (!cool) id(relay_y1).turn_off();
+          if (heat) id(relay_w1).turn_on();
+          if (cool) id(relay_y1).turn_on();
+          if (cool || id(call_fan) || id(call_mix)) id(relay_g).turn_on(); else id(relay_g).turn_off();
+      - script.execute: ui_refresh
+
+esphome:
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: id(api_last_ok) = millis();   # give HA 5 minutes to connect before falling back
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          if (api::global_api_server != nullptr && api::global_api_server->is_connected())
+            id(api_last_ok) = millis();
+      - script.execute: update_control
+
+climate:
+  - platform: thermostat
+    id: hvac
+    name: Thermostat
+    sensor: control_temp
+    humidity_sensor: local_humidity
+    startup_delay: true            # after a reboot, wait out the minimum off times before calling
+    visual:
+      min_temperature: 10 °C       # 50 °F
+      max_temperature: 32 °C       # 90 °F
+      temperature_step:
+        target_temperature: 0.5
+        current_temperature: 0.1
+    # Equipment protection
+    min_heating_off_time: 180s
+    min_heating_run_time: 180s
+    min_cooling_off_time: 300s     # compressor
+    min_cooling_run_time: 180s
+    min_idle_time: 30s
+    min_fan_mode_switching_time: 5s
+    # ±0.5 °F around the setpoint
+    heat_deadband: 0.28 °C
+    heat_overrun: 0.28 °C
+    cool_deadband: 0.28 °C
+    cool_overrun: 0.28 °C
+    set_point_minimum_differential: 1.67 °C   # Auto: heat-to and cool-to at least 3 °F apart
+    default_preset: Home
+    on_boot_restore_from: memory
+    preset:
+      - name: Home
+        default_target_temperature_low: 20 °C     # 68 °F
+        default_target_temperature_high: 24.4 °C  # 76 °F
+        mode: heat_cool
+        fan_mode: auto
+    heat_action:
+      - lambda: id(call_heat) = true; id(call_cool) = false;
+      - script.execute: apply_relays
+    cool_action:
+      - lambda: id(call_cool) = true; id(call_heat) = false;
+      - script.execute: apply_relays
+    idle_action:
+      - lambda: id(call_heat) = false; id(call_cool) = false;
+      - script.execute: apply_relays
+    fan_mode_on_action:
+      - lambda: id(call_fan) = true;
+      - script.execute: apply_relays
+    fan_mode_auto_action:
+      - lambda: id(call_fan) = false;
+      - script.execute: apply_relays
+    off_mode:
+      - script.execute: ui_refresh
+    heat_mode:
+      - script.execute: ui_refresh
+    cool_mode:
+      - script.execute: ui_refresh
+    heat_cool_mode:
+      - script.execute: ui_refresh
+    on_state:
+      - script.execute: ui_refresh

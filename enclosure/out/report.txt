@@ -1,0 +1,48 @@
+Loading models ...
+Base board shifted down 4 mm under the panel; board-to-panel gap 17.0 mm (limited at X-56 Y-38)
+Stack (from the wall): plate 0-3.0, base board 8.0-9.6, panel PCB 26.6-28.2, glass to 33.9, front face 33.9 mm
+Tallest panel part outside the plinth: 9.0 mm at X60.5 Y-14.5
+Cover outside 137.4 W x 91.1 H x 33.9 D mm: front slab 18.4 mm thick on a plinth 118.8 wide (steps in 9.3 mm each side)
+[OK] wall mount is one connected solid: 1 solids
+[OK] cover front piece is one connected solid: 1 solids
+[OK] cover back piece is one connected solid: 1 solids
+[OK] panel fits the cover
+[OK] plinth clears the panel's plugs and parts behind the slab: cavity 9.5 mm
+[OK] base board fits the cover: board X -55.0..55.0 Y -41.0..34.0
+C1/C9 fitted from the wall side (sunk in cutouts): stand 4.2 mm toward the wall, 6.7 mm toward the panel
+[OK] F-side parts clear the plate: tallest other F part 4.2 mm, room 5.0
+[OK] insert hole leaves material at the wall: 0.6 mm behind the hole
+[OK] M3 x 8 fits the insert hole: 6.4 into 7.4
+[OK] panel drops into the front piece from behind: 0.00 mm3 in the way
+[OK] back piece goes on without hitting the front piece
+[OK] back piece doesn't reach into the panel's path
+[OK] M3 x 16 bites the pilot and stops short of its end: 3.3 mm of thread, 2.0 mm to spare
+[OK] spacer at 63,-37 on the flap, clear of panel parts: tallest part under it 0.0 mm
+[OK] spacer at -63,-37 on the flap, clear of panel parts: tallest part under it 0.0 mm
+[OK] spacer at 63,37 on the flap, clear of panel parts: tallest part under it 0.0 mm
+[OK] spacer at -63,37 on the flap, clear of panel parts: tallest part under it 0.0 mm
+[OK] USB-C opening stays in the slab
+[OK] standoff at 51,30 clear of C1/C9 windows
+[OK] standoff at -51,30 clear of C1/C9 windows
+[OK] standoff at 51,-37 clear of C1/C9 windows
+[OK] standoff at -51,-37 clear of C1/C9 windows
+[OK] wall screw at -44,12 clear of standoffs and openings
+[OK] wall screw at -44,-24 clear of standoffs and openings
+[OK] wall screw at 44,12 clear of standoffs and openings
+[OK] wall screw at 44,-24 clear of standoffs and openings
+[OK] wire slot and cap windows: merged or 3 mm apart
+[OK] hinge at X-47 clears the panel's back: 10.2 mm
+[OK] hinge at X-47 is above the base board: bar/hook bottom 34.5, board top 34.0
+[OK] hinge at X47 clears the panel's back: 5.7 mm
+[OK] hinge at X47 is above the base board: bar/hook bottom 34.5, board top 34.0
+[OK] panel parts beside the base board clear the plate: 7.6 mm
+[OK] hook back leg fits between bar and plate
+[OK] hinge posts inside the plate
+[OK] magnet posts clear the base board: 0.5 mm
+[OK] magnet pockets: skin outside the cover: 0.50 mm
+[OK] magnet posts clear the wire slot
+Magnets: 6 x 2 mm, centers 6.4 mm off the wall, faces 1.3 mm apart when shut
+[OK] cover's top rear edge clears the wall at 12 deg tilt: 1.2 mm
+[OK] cover's top rear edge clears the wall at 12 deg tilt: 3.9 mm
+Two-tone: swap from black to the body color at 1.6 mm print height (front piece face down)
+Spacers: 4 x 5.5 OD x 9.5 mm long; tie screws 4 x M3 x 16

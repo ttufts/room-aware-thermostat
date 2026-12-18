@@ -1,0 +1,23 @@
+# BENCH TEST ONLY: the normal thermostat firmware with the equipment-protection timers cut to a few
+# seconds, so relays can be tested quickly. Never leave this on a panel wired to a real furnace/AC:
+# it lets the equipment short-cycle. Flash thermostat.yaml before installing.
+#
+#   .venv/bin/esphome compile thermostat-bench.yaml && .venv/bin/python serial-flash.py
+#   (same device name, so it builds into the same folder serial-flash.py uses)
+
+packages:
+  thermostat: !include thermostat.yaml
+
+esphome:
+  project:
+    name: diy.thermostat
+    version: "0.3.0-bench"
+
+climate:
+  - id: !extend hvac
+    startup_delay: false
+    min_heating_off_time: 5s
+    min_heating_run_time: 5s
+    min_cooling_off_time: 5s
+    min_cooling_run_time: 5s
+    min_idle_time: 5s

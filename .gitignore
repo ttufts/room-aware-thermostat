@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.DS_Store
+# KiCad local/user state and backups
+*.kicad_prl
+*-backups/
+fp-info-cache
+*.bak
+*.lck
+_autosave-*
+# ESPHome
+firmware/esphome/.esphome/
+firmware/esphome/secrets.yaml
+# KiCad local history
+.history/
+firmware/esphome/.venv/
+firmware/private/

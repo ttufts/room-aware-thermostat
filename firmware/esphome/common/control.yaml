@@ -1,0 +1,114 @@
+# YOUR HOUSE: the one firmware file to edit (Wi-Fi goes in ../secrets.yaml).
+#
+# It tells the thermostat what your rooms are called and which Home Assistant (HA) entities to read. The values
+# below are a working example with 7 rooms: replace them with yours. The code that uses them is in
+# control_logic.yaml, protect.yaml, history.yaml and ui.yaml.
+#
+# HOW MANY ROOMS?
+#   Up to 8: room0 (the thermostat's own sensor) plus room1 to room7 from HA. The limit is built into the code.
+#   None of the HA rooms are required. With none, it's a normal thermostat using its own sensor.
+#
+# STEP 1. Make a helper in HA for each room
+#   The thermostat reads a "template helper" instead of the sensor itself. You can then swap a room's sensor in
+#   HA without reflashing, and ignore a sensor that has died. HA keeps showing a dead sensor's last value, so
+#   without this check one cold, stuck reading can keep the furnace running.
+#
+#   In HA: Settings > Devices & services > Helpers > Create helper > Template > Sensor
+#     Name:                 Thermostat room Living Room       (becomes sensor.thermostat_room_living_room)
+#     Unit of measurement:  °F
+#     Device class:         Temperature
+#     State class:          Measurement
+#     State template:       paste this, with your sensor's entity ID in the first line:
+#
+#       {% set s = states['sensor.living_room_temperature'] %}
+#       {% set t = s.state | float(none) if s else none %}
+#       {{ t if t is not none and 40 <= t <= 100
+#          and (now() - s.last_reported).total_seconds() < 60 * 60 else none }}
+#
+#   That reads "unknown" if the sensor has been silent for 60 minutes or is outside 40-100 °F, and the thermostat
+#   then leaves the room out. Set the 60 to a few times longer than your sensor normally goes between reports.
+#   ../../../homeassistant/deploy.py has a fuller version that averages several sensors per room.
+#
+#   The readings MUST be in °F, outdoor temperature included. If your HA uses °C, find "&f_to_c" in
+#   control_logic.yaml and change the line under it to "- lambda: return x;" (that one change covers them all).
+#   Also use °C as the helper's unit, and 4 and 38 in place of 40 and 100. The screen always shows °F.
+#
+# STEP 2. Fill in the rooms below. Each one has three settings:
+#
+#   roomN           The name on the screen and in HA.
+#                   - Every name must be different, and none can be "All rooms".
+#                   - Keep it to about 12 characters. "Main Bedroom" fits; longer names can run off the chart.
+#                   - The order here is the order on the screen. Chart history is stored by number, so
+#                     reordering rooms later mixes up the last 24 hours on the Rooms chart.
+#                   - Renaming a room later gives its switches new entities in HA.
+#
+#   roomN_entity    The helper from step 1. Copy its entity ID from HA.
+#
+#   roomN_bedroom   "ON" if someone sleeps there, otherwise "OFF". Keep the quotes. At night, "All rooms" looks
+#                   only at the bedrooms. This is just the starting value: after the first boot, change it with
+#                   the "Bedroom: <room>" switch in HA.
+#
+# FEWER THAN 7 ROOMS?
+#   Don't delete the extra ones, or the build fails. Give each a different placeholder name and an entity that
+#   doesn't exist:
+#       room6: "Unused 6"
+#       room6_entity: sensor.thermostat_unused_6
+#       room6_bedroom: "OFF"
+#   It shows as "--" on the screen and is ignored when deciding whether to heat or cool. You can disable its
+#   switches in HA. Put unused rooms last.
+#
+# STEP 3. Set the outdoor temperature and doors at the bottom of this file.
+#
+# STEP 4. Build and flash (see ../README.md), then add the ESPHome device in HA.
+#
+# STEP 5. Check it
+#   - Every room on the screen should match HA. "--" means the entity ID is wrong or the helper reads "unknown".
+#   - In HA, turn off "All rooms: <room>" for any room that shouldn't drive the heating or cooling. All start on.
+#     Good ones to leave out: a room that's always warm (server rack, 3D printer), or one with its own heat.
+#   - Long-press a room on the screen to control from that room, or choose "All rooms".
+#
+# CHANGED IN HA LATER, NO REFLASH NEEDED
+#   Night hours, freeze protection, the AC lockout temperature, door pause time and sensor offset.
+
+substitutions:
+  # The thermostat's own sensor. You can rename it, but it's always room 0 and has no entity to set. It's also the
+  # backup whenever the chosen room has no reading, or HA has been gone for 5 minutes.
+  room0: "Thermostat"
+  room0_bedroom: "OFF"
+
+  room1: "Guest Room"
+  room1_entity: sensor.thermostat_room_guest_room
+  room1_bedroom: "OFF"
+
+  room2: "Living Room"
+  room2_entity: sensor.thermostat_room_living_room
+  room2_bedroom: "OFF"
+
+  room3: "Office"
+  room3_entity: sensor.thermostat_room_office
+  room3_bedroom: "OFF"
+
+  room4: "Bedroom 1"
+  room4_entity: sensor.thermostat_room_bedroom_1
+  room4_bedroom: "ON"
+
+  room5: "Bedroom 2"
+  room5_entity: sensor.thermostat_room_bedroom_2
+  room5_bedroom: "ON"
+
+  room6: "Kitchen"
+  room6_entity: sensor.thermostat_room_kitchen
+  room6_bedroom: "OFF"
+
+  room7: "Main Bedroom"
+  room7_entity: sensor.thermostat_room_main_bedroom
+  room7_bedroom: "ON"
+
+  # Outdoor temperature, in °F: a weather integration's sensor or your own. Used to keep the AC off when it's cold
+  # out, and for the 2-week chart. Don't have one? Leave this as it is: the AC lockout is skipped.
+  outdoor_entity: sensor.outdoor_temperature
+
+  # A binary sensor that's on while an outside door is open. Heating and cooling pause once it's been open for a few
+  # minutes. For several doors, make a group helper in HA (Helpers > Group > Binary sensor group, "All entities"
+  # off). Don't have one? Leave this as it is: the pause never happens.
+  doors_entity: binary_sensor.thermostat_exterior_doors

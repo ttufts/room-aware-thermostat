@@ -1,0 +1,61 @@
+# Wall thermostat: CrowPanel Advance 5.0" V1.3 + base board.
+# Build and flash: see README.md in this directory.
+
+substitutions:
+  name: thermostat
+  friendly_name: Thermostat
+  display_id: panel
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: diy.thermostat
+    version: "0.3.0"
+
+packages:
+  hardware: !include common/crowpanel-v13.yaml
+  baseboard: !include common/baseboard.yaml
+  control: !include common/control.yaml
+  control_logic: !include common/control_logic.yaml
+  protect: !include common/protect.yaml
+  history: !include common/history.yaml
+  ui: !include common/ui.yaml
+
+lvgl:
+  touchscreens:
+    - touch
+
+api:
+  encryption:
+    key: !secret thermostat_api_key
+  reboot_timeout: 0s   # never reboot because HA is away: the thermostat keeps running on its own
+
+ota:
+  - platform: esphome
+    password: !secret thermostat_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s   # never reboot because Wi-Fi is down
+  # No fallback AP or captive portal: the thermostat works offline anyway (local sensor, saved setpoints,
+  # RTC clock), and an open setup AP on a wall is not wanted.
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: uptime
+    name: Uptime
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: version
+    name: ESPHome version
+    hide_timestamp: true
+
+button:
+  - platform: restart
+    name: Restart

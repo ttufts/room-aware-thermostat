@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thermostat board soldering guide</title>
+<meta name="claude:search" content="Interactive soldering guide for a thermostat base board. Zoomable two-sided board map with a step-by-step parts checklist, part notes, and power-up checks. Also called an assembly map or interactive BOM.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@400;500;600;700&display=swap">
+<style>
+/* Thermostat base board rev B. Layout: one-screen app. Zoomable two-sided board map on the left, build steps + parts checklist on the right (stacks under the map on phones). */
+:root {
+  --bg: #e9ece6;
+  --panel: #f7f8f4;
+  --ink: #1c231f;
+  --muted: #5d6a62;
+  --line: #cfd6cc;
+  --accent: #0a8fb0;        /* selection */
+  --accent-ink: #ffffff;
+  --done: #2f8a4c;
+  --warn: #d9480f;          /* joints that need solder on the front */
+  --via: #7b3fc4;           /* via wires still to do */
+  --pill: rgba(250, 251, 247, 0.94);
+  --pill-ink: #18201b;
+  --pill-line: rgba(28, 35, 31, 0.18);
+  --shadow: 0 1px 3px rgba(20, 30, 24, 0.25);
+  --fr4: #d9cfa1;
+  --fr4-edge: #a99a5b;
+  --cu: #c27236;
+  --cu-dim: rgba(194, 114, 54, 0.55);
+  --trace: rgba(176, 98, 42, 0.32);
+  --hole: #26221b;
+  --k-res: #1f1f1f;  --k-cap: #b99367;  --k-sot: #262626; --k-band: #d9d9d9;
+  --k-ecap: #2c4f8c; --k-opto: #262626; --k-reg: #1f1f1f; --k-jst: #f1ece0; --k-sock: rgba(20, 20, 20, 0.10);
+  --k-ind: #3a3a3a; --k-fuse: #d8d2c4; --k-term: #2f6fb3; --k-relay: #2a2a2a;
+  --f-sans: "IBM Plex Sans Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141916; --panel: #1b211d; --ink: #e4e9e3; --muted: #97a59c; --line: #2e3832;
+    --accent: #35c3e6; --accent-ink: #062530; --done: #4fbf74; --warn: #ff8a4c; --via: #b48cf0;
+    --pill: rgba(24, 30, 26, 0.93); --pill-ink: #eef2ec; --pill-line: rgba(230, 240, 232, 0.20);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    --fr4: #a99e70; --fr4-edge: #7d7247; --cu: #c87a3e; --cu-dim: rgba(200, 122, 62, 0.6);
+    --trace: rgba(150, 82, 34, 0.42); --hole: #15130f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141916; --panel: #1b211d; --ink: #e4e9e3; --muted: #97a59c; --line: #2e3832;
+  --accent: #35c3e6; --accent-ink: #062530; --done: #4fbf74; --warn: #ff8a4c; --via: #b48cf0;
+  --pill: rgba(24, 30, 26, 0.93); --pill-ink: #eef2ec; --pill-line: rgba(230, 240, 232, 0.20);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  --fr4: #a99e70; --fr4-edge: #7d7247; --cu: #c87a3e; --cu-dim: rgba(200, 122, 62, 0.6);
+  --trace: rgba(150, 82, 34, 0.42); --hole: #15130f;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-sans); font-size: 14px; overflow: hidden; }
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 350px; grid-template-rows: auto minmax(0, 1fr); }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.01em; margin: 0; text-wrap: balance; }
+header .sub { color: var(--muted); font-size: 13px; }
+.titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.controls { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button, .btn { font: 600 13px var(--f-sans); color: var(--ink); background: transparent; border: 0; padding: 6px 11px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.btn { border: 1px solid var(--line); border-radius: 7px; min-width: 34px; }
+.btn.flip { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.btn.flip:hover { background: color-mix(in srgb, var(--ink) 85%, var(--accent)); }
+.vlab { font: 600 11px var(--f-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+#svg { transition: opacity 0.12s; }
+#svg.flipping { opacity: 0.25; }
+.btn:hover, .seg button:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.seg button[aria-pressed="true"]:hover { background: var(--ink); }
+button:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.map { position: relative; overflow: hidden; touch-action: none; cursor: grab; background:
+  radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 0) 0 0 / 18px 18px, var(--bg); min-height: 0; }
+.map.dragging { cursor: grabbing; }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#labels { position: absolute; inset: 0; pointer-events: none; }
+.lbl { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: auto; cursor: pointer;
+  font: 600 12px/1 var(--f-sans); color: var(--pill-ink); background: var(--pill); border: 1px solid var(--pill-line);
+  border-radius: 999px; padding: 3px 7px 3px 6px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 5px; will-change: transform; }
+.lbl i { width: 7px; height: 7px; border-radius: 50%; flex: none; border: 1px solid rgba(127, 127, 127, 0.5); }
+.lbl.sel { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.lbl.grp { border-color: var(--accent); border-width: 2px; padding: 2px 6px 2px 5px; }
+.lbl.done { opacity: 0.6; }
+.lbl.done::before { content: "✓"; color: var(--done); font-weight: 700; }
+.lbl.sel.done::before { color: var(--accent-ink); }
+.lbl.via { font-size: 10.5px; padding: 2px 5px; }
+.pin { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; font: 500 10.5px/1 var(--f-mono);
+  color: var(--pill-ink); background: var(--pill); border-radius: 3px; padding: 2px 3px; will-change: transform; }
+.pin.extra { font: 700 11px/1 var(--f-sans); text-transform: uppercase; letter-spacing: 0.06em; background: var(--ink); color: var(--panel); border-radius: 4px; padding: 3px 5px; }
+.hint { position: absolute; left: 12px; bottom: 12px; font-size: 12px; color: var(--muted); background: var(--pill); border: 1px solid var(--pill-line); border-radius: 6px; padding: 5px 8px; pointer-events: none; }
+.side-tag { position: absolute; right: 12px; top: 12px; font: 700 11px var(--f-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: var(--pill); border: 1px solid var(--pill-line); border-radius: 6px; padding: 5px 8px; pointer-events: none; }
+.side-tag b { color: var(--ink); }
+.legend { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); background: var(--pill); border: 1px solid var(--pill-line); border-radius: 6px; padding: 6px 8px; pointer-events: none; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.legend b { width: 11px; height: 11px; border-radius: 50%; border: 2px solid; display: inline-block; }
+
+/* SVG board */
+.fr4 { fill: var(--fr4); stroke: var(--fr4-edge); stroke-width: 0.4; }
+.trk { fill: none; stroke: var(--trace); stroke-linecap: round; stroke-linejoin: round; }
+.pad { fill: var(--cu-dim); }
+.hole { fill: var(--hole); }
+.body { stroke: none; }
+.fab { fill: none; stroke-width: 0.15; stroke-linecap: round; }
+.solid { stroke: none; }
+.part.done .body { opacity: 0.45; }
+.ring { fill: none; stroke-width: 0.45; }
+.ring.warn { stroke: var(--warn); }
+.ring.via { stroke: var(--via); }
+.part.done .ring.via { stroke: var(--done); }
+.hl { fill: none; stroke: var(--accent); stroke-width: 0.5; }
+.hl.grp { stroke-dasharray: 1 0.7; stroke-width: 0.4; }
+/* which side is up */
+#svg.front .trkB, #svg.back .trkF { display: none; }
+#svg.front .side-B, #svg.back .side-F { display: none; }
+#svg.back .bs-F .body, #svg.back .bs-F .fab, #svg.back .bs-F .solid,
+#svg.front .bs-B .body, #svg.front .bs-B .fab, #svg.front .bs-B .solid { display: none; }
+#svg.back .bs-F .ring.warn, #svg.back .bs-F .ring.opt, #svg.front .bs-B .ring.warn, #svg.front .bs-B .ring.opt { display: none; }
+.ring.opt { stroke: var(--warn); stroke-dasharray: 0.5 0.4; opacity: 0.8; }
+.pour { fill: var(--trace); opacity: 0.45; }
+#svg.front .pourB, #svg.back .pourF { display: none; }
+.wirehole { fill: var(--bg); stroke: var(--fr4-edge); stroke-width: 0.4; }
+.checks { padding: 14px 16px 18px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.checks h3 { margin: 0; font-size: 15px; }
+.checks ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.4; }
+.checks label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.checks input { margin-top: 3px; accent-color: var(--done); }
+.checks .done span { color: var(--muted); text-decoration: line-through; }
+
+/* panel */
+aside { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
+.card { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.card .eyebrow { font: 600 11px var(--f-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.card h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.1; text-wrap: balance; }
+.card .ref { font: 500 12px var(--f-mono); color: var(--muted); }
+.card p { margin: 0; line-height: 1.4; }
+.card .note { background: color-mix(in srgb, var(--accent) 10%, transparent); border-left: 3px solid var(--accent); padding: 7px 9px; border-radius: 4px; }
+.card .warnbox { background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); padding: 7px 9px; border-radius: 4px; }
+.card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.card .actions .btn { padding: 7px 12px; }
+.card ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; line-height: 1.4; }
+.code { font: 500 12px var(--f-mono); background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 3px; padding: 1px 4px; }
+.btn.primary { background: var(--done); color: #fff; border-color: var(--done); }
+.btn.primary.undo { background: transparent; color: var(--done); }
+.empty { color: var(--muted); line-height: 1.45; }
+.progress { padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); }
+.progress .row { display: flex; justify-content: space-between; font-size: 13px; }
+.progress .row b { font-variant-numeric: tabular-nums; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--done); width: 0; transition: width 0.2s; }
+.bom { padding: 0 0 12px; }
+.step { padding: 12px 16px 6px; display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid var(--line); }
+.step .n { font: 700 12px var(--f-mono); color: var(--panel); background: var(--ink); border-radius: 4px; padding: 1px 6px; }
+.step .t { font-weight: 700; font-size: 15px; flex: 1; }
+.step .ct { font: 500 12px var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.step-sub { padding: 6px 16px 4px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+.grp-row { padding: 9px 16px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.grp-row.active { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.grp-head { display: flex; align-items: center; gap: 8px; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; width: 100%; }
+.grp-head i { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1px solid rgba(127, 127, 127, 0.5); }
+.grp-head .nm { font-weight: 600; flex: 1; min-width: 0; }
+.grp-head .ct { font: 500 12px var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 18px; }
+.chip { font: 500 11px var(--f-mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+.chip.done { background: var(--done); border-color: var(--done); color: #fff; }
+.chip.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chip.top { border-color: var(--warn); }
+.allbtn { margin: 2px 0 0 18px; align-self: flex-start; font: 600 12px var(--f-sans); color: var(--done); background: none; border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; cursor: pointer; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 44%); }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  header .sub { display: none; }
+  .hint, .legend { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
+body{margin:0}*{box-sizing:border-box}[hidden]{display:none!important}
+</style></head><body>
+
+<div class="app">
+  <header>
+    <div class="titles">
+      <h1>Thermostat base board rev B · soldering guide</h1>
+      <span class="sub" id="sub"></span>
+    </div>
+    <div class="controls">
+      <span class="vlab">Viewing</span>
+      <div class="seg" role="group" aria-label="Board side">
+        <button id="v-front" aria-pressed="true">Front</button>
+        <button id="v-back" aria-pressed="false">Back</button>
+      </div>
+      <button class="btn flip" id="flip" title="Flip the board over (F)">⇄ Flip board</button>
+      <button class="btn" id="z-out" aria-label="Zoom out">−</button>
+      <button class="btn" id="z-in" aria-label="Zoom in">+</button>
+      <button class="btn" id="z-fit">Fit</button>
+    </div>
+  </header>
+  <main class="map" id="map" aria-label="Board map">
+    <svg id="svg" class="front" xmlns="http://www.w3.org/2000/svg"><g id="world"></g><g id="hlayer"></g></svg>
+    <div id="labels"></div>
+    <div class="side-tag" id="sidetag"></div>
+    <div class="hint">Scroll or pinch to zoom · drag to pan · tap a part</div>
+  </main>
+  <aside>
+    <section class="card" id="card"></section>
+    <section class="progress">
+      <div class="row"><span>Done</span><b id="prog-n">0 / 0</b></div>
+      <div class="bar"><span id="prog-bar"></span></div>
+    </section>
+    <section class="bom" id="bom"></section>
+    <section class="checks" id="checks"></section>
+  </aside>
+</div>
+
+<script>
+const D = __BOARD_DATA__;
+const NS = 'http://www.w3.org/2000/svg';
+const [BX0, BY0, BX1, BY1] = D.board;
+const KCOL = { res: 'var(--k-res)', cap: 'var(--k-cap)', fet: 'var(--k-sot)', sot: 'var(--k-sot)', ic: 'var(--k-sot)', diode: 'var(--k-sot)',
+  opto: 'var(--k-opto)', ecap: 'var(--k-ecap)', reg: 'var(--k-reg)', jst: 'var(--k-jst)', sock: 'var(--k-sock)', hole: 'transparent', via: 'var(--cu)',
+  ind: 'var(--k-ind)', fuse: 'var(--k-fuse)', term: 'var(--k-term)', relay: 'var(--k-relay)' };
+const KDOT = { ...KCOL, sock: '#555', via: 'var(--via)' };
+const FAB = { res: '#8a8a8a', cap: '#7a5c3a', fet: '#9a9a9a', sot: '#9a9a9a', ic: '#9a9a9a', diode: '#9a9a9a', opto: '#bdbdbd',
+  ecap: '#c9d6ee', reg: '#9a9a9a', jst: '#7a705c', sock: '#3a3a3a', hole: '#555', via: '#555',
+  ind: '#9a9a9a', fuse: '#8a8270', term: '#a9c6ea', relay: '#bdbdbd' };
+const STEPS = [
+  { id: 'fab', n: 1, t: 'Check the fab-placed parts', sub: 'The fab places these 23 if you order assembly. Look them over with a loupe, then mark them done. If you ordered bare boards, solder them after step 2.' },
+  { id: 'fine', n: 2, t: 'Fine-pitch chips', sub: 'Front side, while the board is still flat and nothing tall is in the way. Flux the pads, tack one corner pin, check alignment, then solder the rest.' },
+  { id: 'smd', n: 3, t: 'Other front-side SMD', sub: 'Small parts first, then the diodes, relays and inductor. Tin one pad, tack the part, then solder the other pads.' },
+  { id: 'sensor', n: 4, t: 'Temperature sensor', sub: 'Clean the flux off the rest of the board before this one: the SHT40 must not be washed. It and C21 go on the front, on and beside the slotted tongue.' },
+  { id: 'tht', n: 5, t: 'Through-hole', sub: 'Holes are plated, so each pin needs one joint. J1 and J8 go on the back (panel side); D1 goes on the front; C1 and C9 lie in the cutouts. Fit the two capacitors last.' },
+];
+const stepOf = p => p.st;
+const KORDER = ['ic', 'fet', 'res', 'cap', 'fuse', 'diode', 'relay', 'ind', 'jst', 'term', 'ecap'];
+const ohms = v => { const m = /^([\d.]+)([kM]?)/.exec(v); return m ? parseFloat(m[1]) * ({ '': 1, k: 1e3, M: 1e6 })[m[2]] : 0; };
+const uF = v => { const m = /^([\d.]+)/.exec(v); return m ? parseFloat(m[1]) : 0; };
+
+const parts = D.parts.filter(p => p.k !== 'hole');
+const byRef = Object.fromEntries(D.parts.map(p => [p.ref, p]));
+let done = new Set();
+try { done = new Set(JSON.parse(localStorage.getItem('thermostat-revb-placed') || '[]')); } catch (e) {}
+const save = () => { try { localStorage.setItem('thermostat-revb-placed', JSON.stringify([...done])); } catch (e) {} };
+
+const state = { s: 5, tx: 0, ty: 0, flip: false, sel: null, grp: null };
+const map = document.getElementById('map'), svg = document.getElementById('svg'),
+  world = document.getElementById('world'), hlayer = document.getElementById('hlayer'), labelsEl = document.getElementById('labels');
+const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
+const visible = p => p.side === 'T' || (p.side === 'F') !== state.flip;
+
+// ---------- draw the board
+el('path', { class: 'fr4', d: D.outline, 'fill-rule': 'evenodd' }, world);
+for (const [cx, cy, r] of D.holes) el('circle', { class: 'wirehole', cx, cy, r }, world);
+for (const [side, d] of D.pours) el('path', { class: 'pour pour' + side, d }, world);
+const trkF = el('g', { class: 'trkF' }, world), trkB = el('g', { class: 'trkB' }, world);
+for (const [w, side, d] of D.tracks) el('path', { class: 'trk', d, 'stroke-width': w }, side === 'F' ? trkF : trkB);
+const partG = {};
+for (const p of D.parts) {
+  const g = el('g', { class: `part side-${p.side} bs-${p.bs}`, transform: `translate(${p.x} ${p.y}) rotate(${-p.a})`, 'data-ref': p.ref }, world);
+  partG[p.ref] = g;
+  if (p.fill) el('path', { class: 'body', d: p.fill, fill: KCOL[p.k] }, g);
+  if (p.solid) el('path', { class: 'solid', d: p.solid, fill: 'var(--k-band)' }, g);
+  if (p.line || p.fill) el('path', { class: 'fab', d: (p.fill || '') + (p.line || ''), stroke: FAB[p.k] }, g);
+  for (const [n, sh, x, y, ra, w, h, dr] of p.pads) {
+    const pg = el('g', { transform: `translate(${x} ${y}) rotate(${-ra})` }, g);
+    if (sh === 'c') el('circle', { class: 'pad', r: w / 2 }, pg);
+    else el('rect', { class: 'pad', x: -w / 2, y: -h / 2, width: w, height: h, rx: sh === 'o' ? Math.min(w, h) / 2 : 0.08 }, pg);
+    if (dr) el('circle', { class: 'hole', r: dr / 2 }, pg);
+    if (p.k === 'via') el('circle', { class: 'ring via', r: w / 2 + 0.45 }, pg);
+    else if (p.top.includes(n)) el('circle', { class: 'ring warn', r: Math.max(w, h) / 2 + 0.4 }, pg);
+    else if (p.topopt.includes(n) && p.ref !== 'J1') el('circle', { class: 'ring opt', r: Math.max(w, h) / 2 + 0.4 }, pg);
+  }
+}
+
+// ---------- labels
+const center = p => [(p.bb[0] + p.bb[2]) / 2, (p.bb[1] + p.bb[3]) / 2];
+const LBL = parts.map(p => {
+  const d = document.createElement('div');
+  d.className = 'lbl' + (p.k === 'via' ? ' via' : ''); d.dataset.ref = p.ref;
+  const i = document.createElement('i'); i.style.background = KDOT[p.k]; d.appendChild(i);
+  d.appendChild(document.createTextNode(p.name));
+  labelsEl.appendChild(d);
+  const bw = p.bb[2] - p.bb[0], bh = p.bb[3] - p.bb[1];
+  return { p, d, area: p.k === 'via' ? 0 : bw * bh, w: 0, h: 0 };
+});
+const PIN = [...D.extras.map(e => ({ e, extra: true })), ...D.pins.map(e => ({ e, extra: false }))].map(o => {
+  const d = document.createElement('div');
+  d.className = 'pin' + (o.extra ? ' extra' : '');
+  d.textContent = o.e[3]; labelsEl.appendChild(d);
+  return { ...o, d, w: 0, h: 0 };
+});
+function measure() {
+  for (const L of LBL) { L.d.hidden = false; L.d.style.transform = ''; L.w = L.d.offsetWidth; L.h = L.d.offsetHeight; }
+  for (const P of PIN) { P.d.hidden = false; P.d.style.transform = ''; P.w = P.d.offsetWidth; P.h = P.d.offsetHeight; }
+}
+
+// ---------- view
+const mx = x => state.flip ? (BX0 + BX1 - x) : x;
+function fit(bb, padPx = 28) {
+  const W = map.clientWidth, H = map.clientHeight;
+  const [x0, y0, x1, y1] = bb;
+  const s = Math.min((W - 2 * padPx) / (x1 - x0), (H - 2 * padPx) / (y1 - y0));
+  state.s = Math.max(2, Math.min(s, 40));
+  const cx = mx((x0 + x1) / 2), cy = (y0 + y1) / 2;
+  state.tx = W / 2 - cx * state.s; state.ty = H / 2 - cy * state.s;
+  draw();
+}
+const overlaps = (a, list) => list.some(b => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
+let raf = 0;
+function draw() { if (!raf) raf = requestAnimationFrame(render); }
+function render() {
+  raf = 0;
+  const { s, tx, ty } = state, W = map.clientWidth, H = map.clientHeight;
+  svg.setAttribute('viewBox', `${-tx / s} ${-ty / s} ${W / s} ${H / s}`);
+  world.setAttribute('transform', state.flip ? `translate(${BX0 + BX1} 0) scale(-1 1)` : '');
+  hlayer.setAttribute('transform', world.getAttribute('transform'));
+  const placed = [];
+  const order = [...LBL].sort((a, b) => (rank(b) - rank(a)) || (b.area - a.area));
+  for (const L of order) {
+    let show = visible(L.p) && (L.p.k !== 'via' || s >= 9 || rank(L) > 0);
+    if (show) {
+      const [cx, cy] = center(L.p);
+      const X = mx(cx) * s + tx, Y = cy * s + ty;
+      const box = [X - L.w / 2 - 2, Y - L.h / 2 - 2, X + L.w / 2 + 2, Y + L.h / 2 + 2];
+      const on = box[2] > 0 && box[0] < W && box[3] > 0 && box[1] < H;
+      show = on && (rank(L) > 1 || !overlaps(box, placed));
+      if (show) { placed.push(box); L.d.style.transform = `translate(${X - L.w / 2}px, ${Y - L.h / 2}px)`; }
+    }
+    L.d.hidden = !show;
+  }
+  for (const P of PIN) {
+    const [ref, x, y, , nx, ny, side] = P.e;
+    const need = P.extra ? 4 : 13;
+    let show = s >= need && (side === 'T' || (side === 'F') !== state.flip);
+    if (show) {
+      const X = mx(x) * s + tx, Y = y * s + ty, dx = state.flip ? -nx : nx;
+      let left = X - P.w / 2, top = Y - P.h / 2;
+      if (!P.extra) {
+        if (Math.abs(dx) > Math.abs(ny)) { left = dx > 0 ? X + 4 : X - P.w - 4; }
+        else { top = ny > 0 ? Y + 4 : Y - P.h - 4; }
+      }
+      const box = [left, top, left + P.w, top + P.h];
+      show = box[2] > 0 && box[0] < W && box[3] > 0 && box[1] < H && !overlaps(box, placed);
+      if (show) { placed.push(box); P.d.style.transform = `translate(${left}px, ${top}px)`; }
+    }
+    P.d.hidden = !show;
+  }
+}
+function rank(L) { return L.p.ref === state.sel ? 3 : (state.grp && groupKey(L.p) === state.grp ? 2 : 0); }
+function zoomAt(f, X, Y) {
+  const s2 = Math.max(2, Math.min(state.s * f, 60)); f = s2 / state.s;
+  state.tx = X - (X - state.tx) * f; state.ty = Y - (Y - state.ty) * f; state.s = s2; draw();
+}
+
+// ---------- input: wheel, drag, pinch, tap
+map.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = map.getBoundingClientRect();
+  if (e.ctrlKey || Math.abs(e.deltaY) >= 40 || e.deltaMode) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+  else { state.tx -= e.deltaX; state.ty -= e.deltaY; draw(); }
+}, { passive: false });
+const ptrs = new Map(); let gesture = null;
+map.addEventListener('pointerdown', e => {
+  map.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) gesture = { moved: 0, start: { x: e.clientX, y: e.clientY }, target: e.target };
+  else gesture = { moved: 99 };
+  map.classList.add('dragging');
+});
+map.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId), r = map.getBoundingClientRect();
+  if (ptrs.size === 1) {
+    state.tx += e.clientX - prev.x; state.ty += e.clientY - prev.y;
+    if (gesture) gesture.moved = Math.max(gesture.moved, Math.hypot(e.clientX - gesture.start.x, e.clientY - gesture.start.y));
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); draw();
+  } else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    const d0 = Math.hypot(a.x - b.x, a.y - b.y), m0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const [c, d] = [...ptrs.values()];
+    const d1 = Math.hypot(c.x - d.x, c.y - d.y), m1 = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
+    state.tx += m1.x - m0.x; state.ty += m1.y - m0.y;
+    if (d0 > 0) zoomAt(d1 / d0, m1.x - r.left, m1.y - r.top); else draw();
+  }
+});
+const up = e => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (ptrs.size === 0) {
+    map.classList.remove('dragging');
+    if (gesture && gesture.moved < 5) tap(e, gesture.target);
+    gesture = null;
+  }
+};
+map.addEventListener('pointerup', up); map.addEventListener('pointercancel', up);
+map.addEventListener('dblclick', e => { const r = map.getBoundingClientRect(); zoomAt(2, e.clientX - r.left, e.clientY - r.top); });
+function tap(e, target) {
+  const lbl = target.closest && target.closest('.lbl');
+  if (lbl) return select(lbl.dataset.ref, false);
+  const r = map.getBoundingClientRect();
+  let wx = (e.clientX - r.left - state.tx) / state.s, wy = (e.clientY - r.top - state.ty) / state.s;
+  if (state.flip) wx = BX0 + BX1 - wx;
+  const pad = 6 / state.s;
+  const hits = parts.filter(p => visible(p) && wx >= p.bb[0] - pad && wx <= p.bb[2] + pad && wy >= p.bb[1] - pad && wy <= p.bb[3] + pad)
+    .sort((a, b) => (a.bb[2] - a.bb[0]) * (a.bb[3] - a.bb[1]) - (b.bb[2] - b.bb[0]) * (b.bb[3] - b.bb[1]));
+  if (hits.length) select(hits[0].ref, false); else { state.sel = null; state.grp = null; refresh(); }
+}
+document.getElementById('z-in').onclick = () => zoomAt(1.6, map.clientWidth / 2, map.clientHeight / 2);
+document.getElementById('z-out').onclick = () => zoomAt(1 / 1.6, map.clientWidth / 2, map.clientHeight / 2);
+document.getElementById('z-fit').onclick = () => fit(D.board);
+function setSide(back) {
+  const r = map.getBoundingClientRect();
+  const cxw = (r.width / 2 - state.tx) / state.s;   // keep the same board point centered
+  state.flip = back;
+  state.tx = r.width / 2 - (BX0 + BX1 - cxw) * state.s;
+  svg.classList.toggle('back', back); svg.classList.toggle('front', !back);
+  document.getElementById('v-front').setAttribute('aria-pressed', String(!back));
+  document.getElementById('v-back').setAttribute('aria-pressed', String(back));
+  document.getElementById('sidetag').innerHTML = back ? '<b>Back</b> · panel side, mirrored as you see it turned over' : '<b>Front</b> · the SMD side, faces the wall';
+  document.getElementById('sub').textContent = back
+    ? `Back (panel side): the screw terminal J1 and the panel connector J8. Left and right are mirrored to match the board turned over.`
+    : `Front (wall side): every SMD part, D1 and the two capacitors.`;
+  refresh();
+}
+function flipTo(back) {
+  if (back === state.flip) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return setSide(back);
+  svg.classList.add('flipping'); labelsEl.style.opacity = '0.25';
+  setTimeout(() => { setSide(back); requestAnimationFrame(() => { svg.classList.remove('flipping'); labelsEl.style.opacity = ''; }); }, 120);
+}
+document.getElementById('v-front').onclick = () => flipTo(false);
+document.getElementById('v-back').onclick = () => flipTo(true);
+document.getElementById('flip').onclick = () => flipTo(!state.flip);
+addEventListener('keydown', e => { if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) flipTo(!state.flip); });
+const sideFor = p => p.k === 'via' ? state.flip : p.side === 'T' ? p.bs === 'B' : p.side === 'B';
+
+// ---------- selection, card, checklist
+const groupKey = p => stepOf(p) + '|' + p.bag;
+const groups = {};
+for (const p of parts) (groups[groupKey(p)] ||= []).push(p);
+const sortGroups = keys => keys.sort((a, b) => {
+  const pa = groups[a][0], pb = groups[b][0];
+  return (KORDER.indexOf(pa.k) - KORDER.indexOf(pb.k)) || (ohms(pa.val) - ohms(pb.val)) || (uF(pa.val) - uF(pb.val)) || a.localeCompare(b);
+});
+const natural = (a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true });
+const bagName = key => key.split('|')[1];
+
+function select(ref, zoom) {
+  const p = byRef[ref];
+  state.sel = ref; state.grp = null;
+  const want = sideFor(p);
+  if (want !== state.flip) setSide(want);
+  if (zoom) { const [x0, y0, x1, y1] = p.bb, m = 12; fit([x0 - m, y0 - m, x1 + m, y1 + m]); }
+  refresh();
+}
+function selectGroup(key) {
+  const g = groups[key], m = 8;
+  state.grp = key; state.sel = null;
+  const want = sideFor(g[0]);
+  if (want !== state.flip) setSide(want);
+  fit([Math.min(...g.map(p => p.bb[0])) - m, Math.min(...g.map(p => p.bb[1])) - m, Math.max(...g.map(p => p.bb[2])) + m, Math.max(...g.map(p => p.bb[3])) + m]);
+  refresh();
+}
+function toggleDone(ref) { done.has(ref) ? done.delete(ref) : done.add(ref); save(); refresh(); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+const codeify = s => esc(s).replace(/Marked (\S+) \(5%\) or (\S+) \(1%\)/, 'Marked <span class="code">$1</span> (5%) or <span class="code">$2</span> (1%)');
+function sideText(p) {
+  if (p.k === 'via') return 'Both sides';
+  if (p.side === 'B') return 'Back · SMD';
+  if (p.side === 'F') return 'Front · SMD';
+  return p.bs === 'B' ? 'Through-hole · body on the back' : 'Through-hole · body on the front';
+}
+function topHTML(p) {
+  const fmt = list => list.map(n => p.pads.find(q => q[0] === n)).map(q => `${esc(q[0])} (${esc(q[9])})`).join(', ');
+  const body = p.bs === 'B' ? 'back' : 'front', far = p.bs === 'B' ? 'front' : 'back';
+  let h = '';
+  if (p.top.length) h += `<p class="warnbox"><b>Also solder on the ${body}:</b> ${fmt(p.top)}. A trace leaves this pin on the ${body} copper, under the part, and without plating the ${far} joint doesn't reach it. Hold the part about 1 mm proud, solder the ${body} joint first, then the ${far}.</p>`;
+  const opt = p.ref === 'J1' ? [] : p.topopt;
+  if (opt.length) h += `<p class="note"><b>Optional ${body} joint:</b> ${fmt(opt)}. It only grounds the big back GND pour, and one joint anywhere is enough (J8 pin 4 does it).</p>`;
+  return h;
+}
+function renderCard() {
+  const c = document.getElementById('card');
+  if (state.grp) {
+    const g = groups[state.grp], n = g.filter(p => done.has(p.ref)).length, p = g[0];
+    c.innerHTML = `<div class="eyebrow"><span>${esc(sideText(p))}</span><span>${n} of ${g.length} done</span></div>
+      <h2>${esc(bagName(state.grp))}</h2>
+      <p class="note">${codeify(p.note.replace(/ It sits under .*$/, ''))}</p>
+      <p class="empty">All ${g.length} are outlined on the map. Tap one to see what it does.</p>`;
+    return;
+  }
+  if (!state.sel) {
+    c.innerHTML = `<div class="eyebrow"><span>Before you start</span></div>
+      <p>The <b>front</b> (F) faces the wall and carries every SMD part. The <b>back</b> faces the touch panel and carries the two connectors.</p>
+      <ol>
+        <li><b>Check</b> the parts the fab placed.</li>
+        <li><b>Fine-pitch chips:</b> U6, U2, U3.</li>
+        <li><b>Other SMD:</b> small parts, then diodes, relays and L1.</li>
+        <li><b>Sensor:</b> C21, then the SHT40, after cleaning off flux.</li>
+        <li><b>Through-hole:</b> D1, J8, J1, then C9 and C1.</li>
+        <li><b>Power-up checks</b> (bottom of this list) before the panel goes on.</li>
+      </ol>
+      <p class="empty">Tap a part on the map, or a part type in the list. <b>Flip board</b> (or F) turns it over; the back view is mirrored to match the board in your hand.</p>`;
+    return;
+  }
+  const p = byRef[state.sel], isDone = done.has(p.ref), gk = groupKey(p);
+  c.innerHTML = `<div class="eyebrow"><span>${esc(sideText(p))}</span><span class="ref">${esc(p.ref)}</span></div>
+    <h2>${esc(p.k === 'via' ? 'Via wire' : bagName(gk))}</h2>
+    <p>${esc(p.fn)}</p>
+    <p class="note">${codeify(p.note)}</p>
+    ${topHTML(p)}
+    <div class="actions">
+      <button class="btn primary${isDone ? ' undo' : ''}" id="c-done">${isDone ? 'Mark not done' : (p.k === 'via' ? 'Mark wired' : 'Mark soldered')}</button>
+      <button class="btn" id="c-grp">Show all ${groups[gk].length}</button>
+    </div>`;
+  document.getElementById('c-done').onclick = () => toggleDone(p.ref);
+  document.getElementById('c-grp').onclick = () => selectGroup(gk);
+}
+function renderBom() {
+  const b = document.getElementById('bom');
+  b.innerHTML = '';
+  for (const st of STEPS) {
+    const keys = sortGroups(Object.keys(groups).filter(k => k.startsWith(st.id + '|')));
+    const all = keys.flatMap(k => groups[k]), nd = all.filter(p => done.has(p.ref)).length;
+    const h = document.createElement('div'); h.className = 'step';
+    h.innerHTML = `<span class="n">${st.n}</span><span class="t">${esc(st.t)}</span><span class="ct">${nd}/${all.length}</span>`;
+    const sub = document.createElement('p'); sub.className = 'step-sub'; sub.textContent = st.sub;
+    b.append(h, sub);
+    for (const key of keys) {
+      const g = [...groups[key]].sort(natural), n = g.filter(p => done.has(p.ref)).length;
+      const row = document.createElement('div');
+      row.className = 'grp-row' + (state.grp === key || (state.sel && groupKey(byRef[state.sel]) === key) ? ' active' : '');
+      const head = document.createElement('button'); head.className = 'grp-head';
+      head.innerHTML = `<i style="background:${KDOT[g[0].k]}"></i><span class="nm">${esc(bagName(key))}</span><span class="ct">${n}/${g.length}</span>`;
+      head.onclick = () => selectGroup(key);
+      const chips = document.createElement('div'); chips.className = 'chips';
+      for (const p of g) {
+        const ch = document.createElement('button');
+        ch.className = 'chip' + (done.has(p.ref) ? ' done' : '') + (state.sel === p.ref ? ' sel' : '') + (p.top.length ? ' top' : '');
+        ch.textContent = p.ref; ch.title = p.fn;
+        ch.onclick = () => select(p.ref, true);
+        chips.appendChild(ch);
+      }
+      row.append(head, chips);
+      if (g[0].k === 'via') {
+        const allb = document.createElement('button'); allb.className = 'allbtn';
+        const every = n === g.length;
+        allb.textContent = every ? 'Clear all vias' : 'Mark all vias wired';
+        allb.onclick = () => { g.forEach(p => every ? done.delete(p.ref) : done.add(p.ref)); save(); refresh(); };
+        row.appendChild(allb);
+      }
+      b.appendChild(row);
+    }
+  }
+  const total = parts.length, nd = parts.filter(p => done.has(p.ref)).length;
+  document.getElementById('prog-n').textContent = `${nd} / ${total}`;
+  document.getElementById('prog-bar').style.width = (100 * nd / total) + '%';
+}
+function renderHighlights() {
+  hlayer.innerHTML = '';
+  const add = (p, cls) => { if (!visible(p)) return; const m = 0.8, [x0, y0, x1, y1] = p.bb; el('rect', { class: 'hl ' + cls, x: x0 - m, y: y0 - m, width: x1 - x0 + 2 * m, height: y1 - y0 + 2 * m, rx: 0.8 }, hlayer); };
+  if (state.grp) groups[state.grp].forEach(p => add(p, 'grp'));
+  if (state.sel) add(byRef[state.sel], '');
+  for (const L of LBL) {
+    L.d.classList.toggle('sel', L.p.ref === state.sel);
+    L.d.classList.toggle('grp', !!state.grp && groupKey(L.p) === state.grp);
+    L.d.classList.toggle('done', done.has(L.p.ref));
+  }
+  for (const p of parts) partG[p.ref].classList.toggle('done', done.has(p.ref));
+}
+const CHECKS = [
+  'Look over every joint with a loupe: U6 (0.65 mm pins), U2 and U3 first. No bridges.',
+  'Polarity once more: D1 and D2 bands where the map draws them, C1 and C9 long legs in the + holes.',
+  'Meter, unpowered, J8 unplugged: R to C (J1 pins 1 and 3), 5V to GND (J8 pins 5 and 4) and 3V3 to GND (J8 pins 3 and 4) may climb as capacitors charge, but none is a short.',
+  'Meter, unpowered: 5V to 3V3 (J8 pins 5 and 3) is not a short, and R to each of W1, Y1 and G is open.',
+  'First power with the panel unplugged: bench supply at 24 V DC, limited to 100 mA, + to R and − to C. It settles at a few mA. If it stays in current limit, switch off and look for a short.',
+  'J8 pin 5 to pin 4 reads 5.0 to 5.4 V. Over 5.5 V: stop, and recheck R7, R8 and U2.',
+  'With a meter, confirm GND and 5V_IN on the panel’s UART0-IN and the pin order of I2C-OUT against the harness. Then switch off and plug everything in.',
+  'Raise the limit to 500 mA and power up. The panel boots and J8 pin 3 reads about 3.3 V.',
+  'Home Assistant shows the base board OK and 24 VAC present. Call for heat and meter R to W1 with nothing wired to it: closed, then open again. Same for cool (Y1 and G) and fan (G).',
+];
+let checks = new Set();
+try { checks = new Set(JSON.parse(localStorage.getItem('thermostat-revb-checks') || '[]')); } catch (e) {}
+function renderChecks() {
+  const el2 = document.getElementById('checks');
+  el2.innerHTML = '<h3>Power-up checks</h3><ol>' + CHECKS.map((t, i) =>
+    `<li class="${checks.has(i) ? 'done' : ''}"><label><input type="checkbox" data-i="${i}" ${checks.has(i) ? 'checked' : ''}><span>${esc(t)}</span></label></li>`).join('') + '</ol>';
+  el2.querySelectorAll('input').forEach(cb => cb.onchange = () => {
+    const i = +cb.dataset.i; cb.checked ? checks.add(i) : checks.delete(i);
+    try { localStorage.setItem('thermostat-revb-checks', JSON.stringify([...checks])); } catch (e) {}
+    renderChecks();
+  });
+}
+renderChecks();
+function refresh() { renderCard(); renderBom(); renderHighlights(); measure(); draw(); }
+
+setSide(false);
+fit(D.board);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measure(); draw(); });
+new ResizeObserver(() => draw()).observe(map);
+</script>
+</body></html>

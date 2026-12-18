@@ -1,0 +1,4 @@
+.venv/
+ref/crowpanel-advance-5-noshell.step
+ref/baseboard.step
+__pycache__/

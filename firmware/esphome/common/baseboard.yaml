@@ -1,0 +1,154 @@
+# Thermostat base board (hardware/board), on the panel's I2C-OUT.
+#
+#   TCA9554 0x20   P0  24 VAC present (input, high = present)
+#                  P1  relay W1 heat  } low = on (the pin sinks the PhotoMOS LED)
+#                  P2  relay Y1 cool  }
+#                  P3  relay G  fan   }
+#                  P4  watchdog heartbeat: every falling edge retriggers a ~1 s 74LVC1G123.
+#                      The relay LEDs only get 3.3 V while the pulses keep coming, so if this
+#                      firmware hangs, crashes, reboots or is being updated, every relay drops
+#                      within about a second, whatever P1-P3 say.
+#   SHT40   0x44   temperature / humidity on the slotted tongue
+#
+# At power-up every TCA9554 pin is an input and the '123 output is low, so nothing can switch on
+# until this firmware drives a relay pin low AND runs the heartbeat.
+
+pca9554:
+  - id: relay_io
+    i2c_id: bus_a
+    address: 0x20
+
+switch:
+  # Internal: only the thermostat logic (control_logic.yaml, script apply_relays) drives these.
+  - platform: gpio
+    id: relay_w1
+    pin: {pca9554: relay_io, number: 1, mode: {output: true}, inverted: true}
+    restore_mode: ALWAYS_OFF
+    interlock: [relay_y1]
+    interlock_wait_time: 2s
+  - platform: gpio
+    id: relay_y1
+    pin: {pca9554: relay_io, number: 2, mode: {output: true}, inverted: true}
+    restore_mode: ALWAYS_OFF
+    interlock: [relay_w1]
+    interlock_wait_time: 2s
+  - platform: gpio
+    id: relay_g
+    pin: {pca9554: relay_io, number: 3, mode: {output: true}, inverted: true}
+    restore_mode: ALWAYS_OFF
+
+output:
+  - platform: gpio
+    id: heartbeat_pin
+    pin: {pca9554: relay_io, number: 4, mode: {output: true}}
+
+globals:
+  - id: heartbeat_level
+    type: bool
+    initial_value: "false"
+
+interval:
+  # 5 Hz square wave (a falling edge every 200 ms) against the ~1 s watchdog.
+  # It runs in the main loop on purpose: if the loop stalls, the pulses stop.
+  - interval: 100ms
+    then:
+      - lambda: |-
+          if (id(relay_io).is_failed()) return;
+          id(heartbeat_level) = !id(heartbeat_level);
+          id(heartbeat_pin).set_state(id(heartbeat_level));
+
+  # Self-repair. Both faults below stop the heartbeat, so the relays fail safe (off), but the
+  # thermostat would stay quietly dead until something rebooted it.
+  - interval: 5s
+    then:
+      - lambda: |-
+          // Reboot attempts survive a software reboot (RTC no-init RAM); the magic word makes a
+          // power-on start from zero.
+          static RTC_NOINIT_ATTR uint32_t tries_magic;
+          static RTC_NOINIT_ATTR uint32_t tries;
+          if (tries_magic != 0x7E57B0A2) { tries_magic = 0x7E57B0A2; tries = 0; }
+          if (id(relay_io).is_failed()) {
+            // Expander marked failed at boot. ESPHome never retries that, and on 2026-11-04 it also
+            // kept NACKing direct reads for 40 min while the SHT40 answered; a software restart fixed
+            // it. So reboot, backing off (1, 5, 30 min, then hourly) so a missing board can't make
+            // the panel reboot every minute.
+            const uint32_t wait_s = tries == 0 ? 60 : tries == 1 ? 300 : tries == 2 ? 1800 : 3600;
+            if (millis() < wait_s * 1000UL) return;
+            tries++;
+            ESP_LOGE("baseboard", "TCA9554 failed at boot: rebooting (attempt %u)", (unsigned) tries);
+            App.safe_reboot();
+            return;
+          }
+          tries = 0;
+          // A brown-out resets the TCA9554 to all inputs: P4 floats high, the heartbeat stops and the
+          // relays drop. Re-assert the pin directions (the output register is rewritten by every
+          // heartbeat write).
+          for (uint8_t p = 1; p <= 4; p++) id(relay_io).pin_mode(p, gpio::FLAG_OUTPUT);
+
+binary_sensor:
+  - platform: gpio
+    id: ac_power_raw
+    internal: true
+    pin: {pca9554: relay_io, number: 0, mode: {input: true}}
+    filters:
+      - delayed_off: 2s   # half-wave ripple and brief dips
+  # The sense input is read through the TCA9554. If that chip failed to start, the pin reads "off"
+  # without meaning it, and HA's breaker-trip check takes "24 VAC off" as proof the furnace lost power.
+  # So publish nothing (HA keeps "unknown"/the last state) until the chip is working.
+  - platform: template
+    id: ac_power
+    name: 24 VAC power
+    device_class: power
+    lambda: |-
+      if (id(relay_io).is_failed() || !id(ac_power_raw).has_state()) return {};
+      return id(ac_power_raw).state;
+  - platform: template
+    id: baseboard_ok
+    name: Base board
+    device_class: connectivity
+    entity_category: diagnostic
+    lambda: return !id(relay_io).is_failed();
+
+sensor:
+  - platform: sht4x
+    i2c_id: bus_a
+    address: 0x44
+    update_interval: 10s
+    temperature:
+      # Published (diagnostic) so the panel-heat correction can be fitted against a room reference sensor.
+      id: local_temp_raw
+      name: Temperature (raw SHT40)
+      entity_category: diagnostic
+      accuracy_decimals: 2
+      on_value:
+        - component.update: local_temp
+    humidity:
+      id: local_humidity
+      name: Humidity
+      accuracy_decimals: 0
+  # The tongue still sees some panel warmth: correct it with "Sensor offset" once it's on the wall.
+  - platform: template
+    id: local_temp
+    name: Temperature (thermostat)
+    unit_of_measurement: °C
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    lambda: return id(local_temp_raw).state + id(sensor_offset).state;
+
+number:
+  - platform: template
+    id: sensor_offset
+    name: Sensor offset
+    icon: mdi:thermometer-plus
+    entity_category: config
+    unit_of_measurement: °C
+    min_value: -5
+    max_value: 5
+    step: 0.1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    on_value:
+      - component.update: local_temp

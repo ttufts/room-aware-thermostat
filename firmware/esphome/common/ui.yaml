@@ -1,0 +1,1660 @@
+# LVGL UI, 800x480 landscape. Dashboard: controls on the left, collapsible room list on the right.
+#
+#   ┌────────── main_area (480 wide, 800 when rooms are collapsed) ──┬── rooms_panel (320) ──┐
+#   │ 7:42 PM          ● Heating                      Wi-Fi  HA       │ Rooms              >  │
+#   │                    HEAT TO                                      │ ✓ Living Room  69.1°  │
+#   │          ( - )       68°        ( + )                           │   Office       67.8°  │
+#   │               68.4° in Living Room                              │   ...                 │
+#   │                    45% humidity                                 │ Outside        41°    │
+#   │                    [ Fan: Auto ]                                │ Hold a room to use it │
+#   │          [ Off ][ Heat ][ Cool ][ Auto ]                        │                       │
+#   └─────────────────────────────────────────────────────────────────┴───────────────────────┘
+#
+# Long-press a room to regulate to it. After "Screen dim after" seconds untouched the screen dims and
+# a transparent shield covers it, so the first touch only wakes it and never presses a button.
+#
+# Needs from the including file: display ${display_id} (the device adds lvgl touchscreens), light "backlight",
+# climate "hvac", sensors local_temp/local_humidity/ha_room1..6/ha_outside, select control_room,
+# binary sensors control_fallback/baseboard_ok/ac_power, time ${clock_id}.
+
+font:
+  - file: "gfonts://Inter@300"
+    id: font_huge
+    size: 150
+    glyphs: "0123456789-Of°"
+  - file: "gfonts://Inter@300"
+    id: font_big
+    size: 76
+    glyphs: "0123456789-°"
+
+globals:
+  - id: ui_ready
+    type: bool
+    initial_value: "false"
+  - id: uptime_s
+    type: uint32_t
+    initial_value: "0"
+  - id: rt_cache
+    type: float[8]
+  - id: rooms_open
+    type: bool
+    restore_value: true
+    initial_value: "true"
+  # Room long-pressed on the screen, waiting for "Use" (a stray press while the panel was being handled
+  # on 2026-12-07 left it controlling from the warm office overnight).
+  - id: pending_room
+    type: int
+    initial_value: "-1"
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: id(ui_ready) = true;
+        - script.execute: ui_layout
+        - script.execute: ui_refresh
+
+number:
+  - platform: template
+    id: screen_bright
+    name: Screen brightness
+    icon: mdi:brightness-7
+    entity_category: config
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 5
+    initial_value: 100
+    optimistic: true
+    restore_value: true
+    on_value:
+      - if:
+          condition:
+            lambda: return lv_obj_has_flag(id(wake_shield), LV_OBJ_FLAG_HIDDEN);
+          then:
+            - light.turn_on: {id: backlight, brightness: !lambda "return x / 100.0f;"}
+  - platform: template
+    id: screen_dim
+    name: Screen dim brightness
+    icon: mdi:brightness-4
+    entity_category: config
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 50
+    step: 1
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: dim_after
+    name: Screen dim after
+    icon: mdi:timer-outline
+    entity_category: config
+    unit_of_measurement: s
+    min_value: 10
+    max_value: 600
+    step: 5
+    initial_value: 60
+    optimistic: true
+    restore_value: true
+
+script:
+  - id: ui_sleep
+    then:
+      - lambda: lv_obj_remove_flag(id(wake_shield), LV_OBJ_FLAG_HIDDEN);
+      - if:
+          condition:
+            lambda: return id(screen_dim).state < 0.5f;
+          then:
+            - light.turn_off: backlight
+          else:
+            - light.turn_on: {id: backlight, brightness: !lambda "return id(screen_dim).state / 100.0f;"}
+
+  - id: screen_off
+    then:
+      - lambda: lv_obj_remove_flag(id(wake_shield), LV_OBJ_FLAG_HIDDEN);
+      - light.turn_off: backlight
+
+  # Open Settings with the sliders and switches matching the current values.
+  - id: settings_open
+    then:
+      - lambda: |-
+          lv_slider_set_value(id(set_bright), (int32_t) id(screen_bright).state, LV_ANIM_OFF);
+          lv_slider_set_value(id(set_dim), (int32_t) id(screen_dim).state, LV_ANIM_OFF);
+          lv_slider_set_value(id(set_after), (int32_t) id(dim_after).state, LV_ANIM_OFF);
+          auto chk = [](lv_obj_t *o, bool on) { if (on) lv_obj_add_state(o, LV_STATE_CHECKED); else lv_obj_remove_state(o, LV_STATE_CHECKED); };
+          chk(id(set_freeze_sw), id(freeze_enabled).state);
+          chk(id(set_aclock_sw), id(ac_lockout_enabled).state);
+      - lvgl.page.show: settings_page
+
+  - id: rooms_open_page
+    then:
+      - lambda: |-
+          auto chk = [](lv_obj_t *o, bool on) { if (on) lv_obj_add_state(o, LV_STATE_CHECKED); else lv_obj_remove_state(o, LV_STATE_CHECKED); };
+          chk(id(inc_sw_0), id(inc_0).state); chk(id(inc_sw_1), id(inc_1).state); chk(id(inc_sw_2), id(inc_2).state); chk(id(inc_sw_3), id(inc_3).state);
+          chk(id(inc_sw_4), id(inc_4).state); chk(id(inc_sw_5), id(inc_5).state); chk(id(inc_sw_6), id(inc_6).state); chk(id(inc_sw_7), id(inc_7).state);
+          chk(id(bed_sw_0), id(bed_0).state); chk(id(bed_sw_1), id(bed_1).state); chk(id(bed_sw_2), id(bed_2).state); chk(id(bed_sw_3), id(bed_3).state);
+          chk(id(bed_sw_4), id(bed_4).state); chk(id(bed_sw_5), id(bed_5).state); chk(id(bed_sw_6), id(bed_6).state); chk(id(bed_sw_7), id(bed_7).state);
+      - lvgl.page.show: rooms_page
+
+  - id: night_open_page
+    then:
+      - lambda: |-
+          if (id(night_beds).state) lv_obj_add_state(id(night_sw), LV_STATE_CHECKED);
+          else lv_obj_remove_state(id(night_sw), LV_STATE_CHECKED);
+      - lvgl.page.show: night_page
+
+  - id: ui_wake
+    then:
+      - lambda: lv_obj_add_flag(id(wake_shield), LV_OBJ_FLAG_HIDDEN);
+      - light.turn_on: {id: backlight, brightness: !lambda "return id(screen_bright).state / 100.0f;"}
+
+  # +/- on a setpoint. which: 0 = heat-to (low), 1 = cool-to (high), -1 = the one the mode uses.
+  - id: adjust_setpoint
+    parameters:
+      which: int
+      delta: int
+    then:
+      - lambda: |-
+          auto *c = id(hvac);
+          int w = which;
+          if (w < 0) w = (c->mode == climate::CLIMATE_MODE_COOL) ? 1 : 0;
+          float cur = w == 0 ? c->target_temperature_low : c->target_temperature_high;
+          if (std::isnan(cur)) return;
+          float f = roundf(cur * 9.0f / 5.0f + 32.0f) + delta;
+          f = std::max(50.0f, std::min(90.0f, f));
+          const float newc = (f - 32.0f) * 5.0f / 9.0f;
+          auto call = c->make_call();
+          if (w == 0) call.set_target_temperature_low(newc); else call.set_target_temperature_high(newc);
+          call.perform();
+
+  - id: room_confirm_show
+    mode: restart
+    then:
+      - lambda: |-
+          static const char *const NAMES[8] = {"${room0}", "${room1}", "${room2}", "${room3}",
+                                               "${room4}", "${room5}", "${room6}", "${room7}"};
+          const int i = id(pending_room);
+          if (i < 0 || i > 7) return;
+          char buf[64];
+          snprintf(buf, sizeof(buf), "Control from %s?", NAMES[i]);
+          lv_label_set_text(id(room_confirm_text), buf);
+          lv_obj_remove_flag(id(room_confirm), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_move_foreground(id(room_confirm));
+      - delay: 8s
+      - script.execute: room_confirm_hide
+
+  - id: room_confirm_hide
+    then:
+      - lambda: |-
+          id(pending_room) = -1;
+          lv_obj_add_flag(id(room_confirm), LV_OBJ_FLAG_HIDDEN);
+
+  - id: toggle_rooms
+    then:
+      - lambda: id(rooms_open) = !id(rooms_open);
+      - script.execute: ui_layout
+
+  - id: ui_layout
+    then:
+      - lambda: |-
+          if (!id(ui_ready)) return;
+          const bool open = id(rooms_open);
+          lv_obj_set_width(id(main_area), open ? 480 : 800);
+          if (open) {
+            lv_obj_remove_flag(id(rooms_panel), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(id(rooms_tab), LV_OBJ_FLAG_HIDDEN);
+          } else {
+            lv_obj_add_flag(id(rooms_panel), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(id(rooms_tab), LV_OBJ_FLAG_HIDDEN);
+          }
+          // Status: centered when wide. With the rooms panel out it gets the gap between the clock (no
+          // weekday then) and the icons, and is cut short with "..." rather than overlapping them.
+          if (open) {
+            lv_obj_align(id(lbl_status), LV_ALIGN_TOP_LEFT, 112, 14);
+            lv_obj_set_width(id(lbl_status), 200);
+          } else {
+            lv_obj_align(id(lbl_status), LV_ALIGN_TOP_MID, 0, 14);
+            lv_obj_set_width(id(lbl_status), LV_SIZE_CONTENT);
+          }
+          id(ui_refresh).execute();
+
+  - id: ui_refresh
+    then:
+      - lambda: |-
+          if (!id(ui_ready)) return;
+          static const uint32_t HEAT = 0xFF7A2F, COOL = 0x3EA6FF, MUTED = 0x8A949E, TEXT = 0xE8ECF0,
+                                GOOD = 0x4CD07D, WARN = 0xFFB020, BAD = 0xFF5A5A;
+          auto show = [](lv_obj_t *o, bool on) {
+            if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+          };
+          auto color = [](lv_obj_t *o, uint32_t c) { lv_obj_set_style_text_color(o, lv_color_hex(c), 0); };
+          auto toF = [](float c) { return c * 9.0f / 5.0f + 32.0f; };
+          char buf[64];
+          auto *c = id(hvac);
+          id(rt_cache)[0] = id(local_temp).state; id(rt_cache)[1] = id(ha_room1).state;
+          id(rt_cache)[2] = id(ha_room2).state;   id(rt_cache)[3] = id(ha_room3).state;
+          id(rt_cache)[4] = id(ha_room4).state;   id(rt_cache)[5] = id(ha_room5).state;
+          id(rt_cache)[6] = id(ha_room6).state;   id(rt_cache)[7] = id(ha_room7).state;
+
+          // Clock
+          auto now = id(${clock_id}).now();
+          if (now.is_valid()) {
+            // Built by hand: ESP-IDF's strftime has no "%-I" (unpadded hour).
+            static const char *const DAYS[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+            const int h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+            if (id(rooms_open)) snprintf(buf, sizeof(buf), "%d:%02d %s", h12, now.minute, now.hour < 12 ? "AM" : "PM");
+            else snprintf(buf, sizeof(buf), "%s %d:%02d %s", DAYS[(now.day_of_week + 6) % 7], h12, now.minute,
+                          now.hour < 12 ? "AM" : "PM");
+            lv_label_set_text(id(lbl_clock), buf);
+          }
+          else lv_label_set_text(id(lbl_clock), "--:--");
+
+          #ifdef USE_WIFI
+          const bool wifi_ok = wifi::global_wifi_component->is_connected();
+          #else
+          const bool wifi_ok = true;
+          #endif
+          const bool ha_ok = api::global_api_server != nullptr && api::global_api_server->is_connected();
+
+          // Status
+          const bool fan_on = c->fan_mode.has_value() && *c->fan_mode == climate::CLIMATE_FAN_ON;
+          const char *st = "Idle"; uint32_t sc = MUTED;
+          switch (c->action) {
+            case climate::CLIMATE_ACTION_HEATING: st = "Heating"; sc = HEAT; break;
+            case climate::CLIMATE_ACTION_COOLING: st = "Cooling"; sc = COOL; break;
+            case climate::CLIMATE_ACTION_OFF: st = "Waiting"; break;   // protective delay after boot
+            default:
+              if (fan_on) { st = "Fan on"; sc = TEXT; }
+              else if (id(call_mix)) { st = "Mixing air"; sc = TEXT; }
+              break;
+          }
+          if (c->mode == climate::CLIMATE_MODE_OFF && !fan_on) st = "System off";
+          if (c->action == climate::CLIMATE_ACTION_COOLING && id(ac_locked)) { st = "AC locked out"; sc = MUTED; }
+          if (id(changeover_hold) && c->action != climate::CLIMATE_ACTION_HEATING &&
+              c->action != climate::CLIMATE_ACTION_COOLING && !fan_on) { st = id(rooms_open) ? "Waiting" : "Waiting to switch"; sc = MUTED; }
+          if (id(door_paused) && c->mode != climate::CLIMATE_MODE_OFF && c->action != climate::CLIMATE_ACTION_HEATING &&
+              c->action != climate::CLIMATE_ACTION_COOLING && !fan_on) { st = id(rooms_open) ? "Paused" : "Paused: door open"; sc = WARN; }   // the banner says why
+          if (id(freeze_active) && !id(call_heat)) { st = "Freeze heat"; sc = HEAT; }
+          snprintf(buf, sizeof(buf), LV_SYMBOL_BULLET " %s", st);
+          lv_label_set_text(id(lbl_status), buf);
+          color(id(lbl_status), sc);
+
+          // Alert banner: every active alert, rotating every 3 s, red ones first.
+          {
+            struct Msg { std::string text; uint32_t col; };
+            std::vector<Msg> msgs;
+            char m[72];
+            if (id(freeze_active)) {
+              snprintf(m, sizeof(m), LV_SYMBOL_WARNING " Freeze protection: heating (coldest %.0f°)", toF(id(freeze_min)));
+              msgs.push_back({m, BAD});
+            }
+            if (id(heat_fault)) msgs.push_back({LV_SYMBOL_WARNING " Heat isn't warming the house - check the furnace", BAD});
+            if (id(cool_fault)) msgs.push_back({LV_SYMBOL_WARNING " AC isn't cooling - check the outdoor unit", BAD});
+            if (id(power_fault).state) msgs.push_back({LV_SYMBOL_WARNING " No 24 VAC - is the furnace powered?", BAD});
+            if (!id(baseboard_ok).state) msgs.push_back({LV_SYMBOL_WARNING " Base board not connected", WARN});
+            if (id(ac_locked) && id(call_cool)) {
+              snprintf(m, sizeof(m), "AC locked out: %.0f° outside", toF(id(ha_outside).state));
+              msgs.push_back({m, WARN});
+            }
+            if (id(door_paused) && c->mode != climate::CLIMATE_MODE_OFF)
+              msgs.push_back({"Paused: a door is open - resumes when it's closed", WARN});
+            if (id(filter_due).state) {
+              snprintf(m, sizeof(m), "Filter due (%.0f h) - replace it, then Settings > Replaced", id(filter_s) / 3600.0f);
+              msgs.push_back({m, WARN});
+            }
+            if (!wifi_ok) msgs.push_back({LV_SYMBOL_WIFI " Wi-Fi disconnected", WARN});
+            else if (!ha_ok) msgs.push_back({"Home Assistant not connected", WARN});
+            show(id(lbl_warn), !msgs.empty());
+            if (!msgs.empty()) {
+              const auto &mm = msgs[(millis() / 3000) % msgs.size()];
+              if (msgs.size() > 1) snprintf(m, sizeof(m), "%s  (%u)", mm.text.c_str(), (unsigned) msgs.size());
+              else snprintf(m, sizeof(m), "%s", mm.text.c_str());
+              lv_label_set_text(id(lbl_warn), m);
+              color(id(lbl_warn), mm.col);
+            }
+          }
+
+          // Setpoints
+          const bool off = c->mode == climate::CLIMATE_MODE_OFF;
+          const bool dual = c->mode == climate::CLIMATE_MODE_HEAT_COOL;
+          const bool cool = c->mode == climate::CLIMATE_MODE_COOL;
+          show(id(single_row), !dual);
+          show(id(dual_row), dual);
+          show(id(lbl_caption), !dual);
+          show(id(btn_minus), !off && !dual);
+          show(id(btn_plus), !off && !dual);
+          if (off) {
+            lv_label_set_text(id(lbl_setpoint), "Off");
+            color(id(lbl_setpoint), MUTED);
+            lv_label_set_text(id(lbl_caption), "SYSTEM OFF");
+            color(id(lbl_caption), MUTED);
+          } else if (!dual) {
+            const float t = cool ? c->target_temperature_high : c->target_temperature_low;
+            snprintf(buf, sizeof(buf), "%.0f°", roundf(toF(t)));
+            lv_label_set_text(id(lbl_setpoint), buf);
+            color(id(lbl_setpoint), TEXT);
+            lv_label_set_text(id(lbl_caption), cool ? "COOL TO" : "HEAT TO");
+            color(id(lbl_caption), cool ? COOL : HEAT);
+          } else {
+            snprintf(buf, sizeof(buf), "%.0f°", roundf(toF(c->target_temperature_low)));
+            lv_label_set_text(id(lbl_sp_low), buf);
+            snprintf(buf, sizeof(buf), "%.0f°", roundf(toF(c->target_temperature_high)));
+            lv_label_set_text(id(lbl_sp_high), buf);
+          }
+
+          // Current temperature and where it comes from
+          static const char *const NAMES[8] = {"${room0}", "${room1}", "${room2}", "${room3}",
+                                               "${room4}", "${room5}", "${room6}", "${room7}"};
+          size_t idx = id(control_room).active_index().value_or(0);
+          if (idx > 8) idx = 0;
+          const bool all = idx == 8;
+          const bool mixing = id(call_mix);
+          const float ct = id(control_temp).state;
+          const int cold_i = id(cold_room), hot_i = id(hot_room), side = id(all_side);
+          const float h = id(local_humidity).state;
+          char hum[24] = "";
+          if (!std::isnan(h)) snprintf(hum, sizeof(hum), "%.0f%% humidity", h);
+          if (std::isnan(ct)) {
+            lv_label_set_text(id(lbl_now), "No temperature - heating and cooling are off");
+            color(id(lbl_now), BAD);
+            lv_label_set_text(id(lbl_humidity), hum);
+          } else if (all && cold_i >= 0) {
+            snprintf(buf, sizeof(buf), "%s %.1f° - %.1f°", id(night_active) ? "Bedrooms" : "Rooms",
+                     toF(id(rt_cache)[cold_i]), toF(id(rt_cache)[hot_i]));
+            lv_label_set_text(id(lbl_now), buf);
+            color(id(lbl_now), id(control_fallback).state ? WARN : TEXT);
+            const char *why;
+            char tmp[48];
+            if (id(control_fallback).state) why = "HA unavailable: own sensor only";
+            else if (side == 1) { snprintf(tmp, sizeof(tmp), mixing ? "Warming %s + mixing air" : "Warming %s", NAMES[cold_i]); why = tmp; }
+            else if (side == -1) { snprintf(tmp, sizeof(tmp), mixing ? "Cooling %s + mixing air" : "Cooling %s", NAMES[hot_i]); why = tmp; }
+            else if (mixing) why = "Rooms too far apart: mixing air";
+            else if (c->mode == climate::CLIMATE_MODE_OFF) why = "System off";
+            else why = id(night_active) ? "Bedrooms in range (night)" : "All rooms in range";
+            if (hum[0]) snprintf(buf, sizeof(buf), "%s,  %s", why, hum); else snprintf(buf, sizeof(buf), "%s", why);
+            lv_label_set_text(id(lbl_humidity), buf);
+          } else if (id(control_fallback).state) {
+            snprintf(buf, sizeof(buf), "%.1f° here  (%s unavailable)", toF(ct), all ? "rooms" : NAMES[idx]);
+            lv_label_set_text(id(lbl_now), buf);
+            color(id(lbl_now), WARN);
+            lv_label_set_text(id(lbl_humidity), hum);
+          } else {
+            snprintf(buf, sizeof(buf), "%.1f° in %s", toF(ct), NAMES[idx]);
+            lv_label_set_text(id(lbl_now), buf);
+            color(id(lbl_now), TEXT);
+            lv_label_set_text(id(lbl_humidity), hum);
+          }
+
+          // Mode buttons and fan
+          lv_obj_t *mb[4] = {id(btn_off), id(btn_heat), id(btn_cool), id(btn_auto)};
+          const climate::ClimateMode modes[4] = {climate::CLIMATE_MODE_OFF, climate::CLIMATE_MODE_HEAT,
+                                                 climate::CLIMATE_MODE_COOL, climate::CLIMATE_MODE_HEAT_COOL};
+          for (int i = 0; i < 4; i++) {
+            if (c->mode == modes[i]) lv_obj_add_state(mb[i], LV_STATE_CHECKED);
+            else lv_obj_remove_state(mb[i], LV_STATE_CHECKED);
+          }
+          if (fan_on) lv_obj_add_state(id(btn_fan), LV_STATE_CHECKED); else lv_obj_remove_state(id(btn_fan), LV_STATE_CHECKED);
+          lv_label_set_text(id(lbl_fan), fan_on ? "Fan: On" : "Fan: Auto");
+
+          // Rooms
+          const float *rt = id(rt_cache);
+          lv_obj_t *rows[8] = {id(room_0), id(room_1), id(room_2), id(room_3), id(room_4), id(room_5), id(room_6), id(room_7)};
+          lv_obj_t *rn[8] = {id(room_0_name), id(room_1_name), id(room_2_name), id(room_3_name),
+                             id(room_4_name), id(room_5_name), id(room_6_name), id(room_7_name)};
+          lv_obj_t *rv[8] = {id(room_0_temp), id(room_1_temp), id(room_2_temp), id(room_3_temp),
+                             id(room_4_temp), id(room_5_temp), id(room_6_temp), id(room_7_temp)};
+          static const uint32_t TOO_COLD = 0x6FB7FF, TOO_HOT = 0xFF8A4C;
+          if (all) lv_obj_add_state(id(btn_all_rooms), LV_STATE_CHECKED);
+          else lv_obj_remove_state(id(btn_all_rooms), LV_STATE_CHECKED);
+          // The room actually in use: the chosen one, the thermostat itself during a fallback, or in
+          // "All rooms" the room being served right now.
+          int active = id(control_fallback).state && !all ? 0 : (int) idx;
+          if (all) active = side == 1 ? cold_i : (side == -1 ? hot_i : -1);
+          const float lo = c->target_temperature_low, hi = c->target_temperature_high;
+          for (int i = 0; i < 8; i++) {
+            const bool nan = std::isnan(rt[i]);
+            const bool sel = !all && (size_t) i == idx, act = i == active;
+            if (nan) snprintf(buf, sizeof(buf), "--");
+            else snprintf(buf, sizeof(buf), "%.1f°", toF(rt[i]));
+            lv_label_set_text(rv[i], buf);
+            if (act) snprintf(buf, sizeof(buf), LV_SYMBOL_OK "  %s", NAMES[i]);
+            else if (sel) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING "  %s", NAMES[i]);
+            else snprintf(buf, sizeof(buf), "%s", NAMES[i]);
+            lv_label_set_text(rn[i], buf);
+            uint32_t ncol = act ? GOOD : (sel ? WARN : (nan ? MUTED : TEXT));
+            uint32_t vcol = act ? GOOD : (nan ? MUTED : TEXT);
+            if (all && !nan && !act && c->mode != climate::CLIMATE_MODE_OFF) {
+              if (rt[i] < lo) vcol = TOO_COLD;
+              else if (rt[i] > hi) vcol = TOO_HOT;
+            }
+            color(rn[i], ncol);
+            color(rv[i], vcol);
+            lv_obj_set_style_bg_opa(rows[i], (act || sel) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+          }
+          // Settings page labels
+          {
+            char m[96];
+            snprintf(m, sizeof(m), "%.0f%%", id(screen_bright).state); lv_label_set_text(id(set_bright_v), m);
+            snprintf(m, sizeof(m), "%.0f%%", id(screen_dim).state); lv_label_set_text(id(set_dim_v), m);
+            const int da = (int) id(dim_after).state;
+            if (da < 60) snprintf(m, sizeof(m), "%d s", da); else snprintf(m, sizeof(m), "%d:%02d", da / 60, da % 60);
+            lv_label_set_text(id(set_after_v), m);
+            snprintf(m, sizeof(m), "%+.1f\u00B0", id(sensor_offset).state * 1.8f); lv_label_set_text(id(set_offset_v), m);
+            snprintf(m, sizeof(m), "%.0f\u00B0", id(freeze_temp_f).state); lv_label_set_text(id(set_freeze_v), m);
+            snprintf(m, sizeof(m), "%.0f\u00B0", id(ac_lockout_f).state); lv_label_set_text(id(set_aclock_v), m);
+            snprintf(m, sizeof(m), "%.1f h of %.0f h%s", id(filter_s) / 3600.0f, id(filter_hours).state,
+                     id(filter_due).state ? "  - due" : "");
+            lv_label_set_text(id(set_filter_v), m);
+            color(id(set_filter_v), id(filter_due).state ? WARN : TEXT);
+            snprintf(m, sizeof(m), "Heat %.1f h    Cool %.1f h    Fan %.1f h", id(heat_today_s) / 3600.0f,
+                     id(cool_today_s) / 3600.0f, id(blower_today_s) / 3600.0f);
+            lv_label_set_text(id(set_today_v), m);
+            snprintf(m, sizeof(m), "Total: heat %.0f h (%u cycles), cool %.0f h (%u cycles)", id(heat_s) / 3600.0f,
+                     (unsigned) id(heat_cycles), id(cool_s) / 3600.0f, (unsigned) id(cool_cycles));
+            lv_label_set_text(id(set_total_v), m);
+            std::string ip = "-";
+            int rssi = 0;
+            #ifdef USE_WIFI
+            if (wifi_ok) { char ipb[48]; ip = wifi::global_wifi_component->get_ip_addresses()[0].str_to(ipb); rssi = wifi::global_wifi_component->wifi_rssi(); }
+            #endif
+            const uint32_t up = id(uptime_s);
+            #ifdef ESPHOME_PROJECT_VERSION
+            const char *fw = ESPHOME_PROJECT_VERSION;
+            #else
+            const char *fw = "dev";
+            #endif
+            char info[200];
+            snprintf(info, sizeof(info), "IP %s    Wi-Fi %d dBm\nFirmware %s (ESPHome %s)\nUp %ud %uh %um    HA %s",
+                     ip.c_str(), rssi, fw, ESPHOME_VERSION, (unsigned) (up / 86400), (unsigned) (up / 3600 % 24),
+                     (unsigned) (up / 60 % 60), ha_ok ? "connected" : "not connected");
+            lv_label_set_text(id(set_info_v), info);
+            const float rt2[8] = {id(local_temp).state, id(ha_room1).state, id(ha_room2).state, id(ha_room3).state,
+                                  id(ha_room4).state, id(ha_room5).state, id(ha_room6).state, id(ha_room7).state};
+            lv_obj_t *rl[8] = {id(inc_row_0_t), id(inc_row_1_t), id(inc_row_2_t), id(inc_row_3_t), id(inc_row_4_t), id(inc_row_5_t), id(inc_row_6_t), id(inc_row_7_t)};
+            for (int i = 0; i < 8; i++) {
+              if (!rl[i]) continue;
+              if (std::isnan(rt2[i])) snprintf(m, sizeof(m), "--"); else snprintf(m, sizeof(m), "%.1f\u00B0", toF(rt2[i]));
+              lv_label_set_text(rl[i], m);
+            }
+            // Night page
+            auto hm = [](char *b, size_t n, int h, int mi) {
+              snprintf(b, n, "%d:%02d %s", h % 12 == 0 ? 12 : h % 12, mi, h < 12 ? "AM" : "PM");
+            };
+            hm(m, sizeof(m), id(night_start).hour, id(night_start).minute); lv_label_set_text(id(night_start_v), m);
+            hm(m, sizeof(m), id(night_end).hour, id(night_end).minute); lv_label_set_text(id(night_end_v), m);
+            {
+              static const char *const BN[8] = {"${room0}", "${room1}", "${room2}", "${room3}",
+                                                "${room4}", "${room5}", "${room6}", "${room7}"};
+              const bool bd[8] = {id(bed_0).state, id(bed_1).state, id(bed_2).state, id(bed_3).state,
+                                  id(bed_4).state, id(bed_5).state, id(bed_6).state, id(bed_7).state};
+              std::string list;
+              for (int i = 0; i < 8; i++) if (bd[i]) { if (!list.empty()) list += ", "; list += BN[i]; }
+              if (list.empty()) list = "none";
+              if (!id(night_beds).state) snprintf(m, sizeof(m), "Off.  Bedrooms: %s", list.c_str());
+              else if (id(night_active)) snprintf(m, sizeof(m), "Now: holding %s", list.c_str());
+              else snprintf(m, sizeof(m), "Not active now.  Bedrooms: %s", list.c_str());
+              lv_label_set_text(id(night_status_v), m);
+            }
+          }
+          const float out = id(ha_outside).state;
+          if (std::isnan(out)) lv_label_set_text(id(lbl_outside_temp), "--");
+          else { snprintf(buf, sizeof(buf), "%.0f°", toF(out)); lv_label_set_text(id(lbl_outside_temp), buf); }
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: id(uptime_s)++;
+      - script.execute: ui_refresh
+
+lvgl:
+  id: lvgl_ui
+  displays:
+    - ${display_id}
+  color_depth: 16
+  bg_color: 0x101418
+  text_font: montserrat_20
+  text_color: 0xE8ECF0
+  theme:
+    button:
+      bg_color: 0x232A33
+      text_color: 0xE8ECF0
+      radius: 14
+      border_width: 0
+      shadow_width: 0
+      pressed:
+        bg_color: 0x34404D
+  on_idle:
+    timeout: !lambda "return (uint32_t) (id(dim_after).state * 1000);"
+    then:
+      - lvgl.page.show: main_page
+      - script.execute: ui_sleep
+  top_layer:
+    widgets:
+      - obj:
+          id: wake_shield
+          x: 0
+          y: 0
+          width: 800
+          height: 480
+          bg_opa: TRANSP
+          border_width: 0
+          radius: 0
+          hidden: true
+          on_press:
+            - script.execute: ui_wake
+  pages:
+    - id: main_page
+      bg_color: 0x101418
+      text_color: 0xE8ECF0
+      scrollable: false
+      widgets:
+        # ------------------------------------------------------------------ left: controls
+        - obj:
+            id: main_area
+            text_color: 0xE8ECF0
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  id: lbl_clock
+                  align: TOP_LEFT
+                  x: 20
+                  y: 16
+                  text: "--:--"
+                  text_color: 0x8A949E
+              - label:
+                  id: lbl_status
+                  align: TOP_MID
+                  y: 14
+                  text_font: montserrat_24
+                  text_align: CENTER
+                  long_mode: DOT
+                  text: ""
+              - button:
+                  align: TOP_RIGHT
+                  x: -8
+                  y: 6
+                  width: 50
+                  height: 44
+                  bg_opa: TRANSP
+                  on_click:
+                    - script.execute: settings_open
+                  widgets:
+                    - label: {align: CENTER, text: "\uF013", text_color: 0x8A949E}
+              - button:
+                  align: TOP_RIGHT
+                  x: -112
+                  y: 6
+                  width: 50
+                  height: 44
+                  bg_opa: TRANSP
+                  on_click:
+                    - lvgl.page.show: data_page
+                    - script.execute: {id: data_tab, tab: 0}
+                  widgets:
+                    - label: {align: CENTER, text: "\uF00B", text_color: 0x8A949E}
+              - button:
+                  align: TOP_RIGHT
+                  x: -60
+                  y: 6
+                  width: 50
+                  height: 44
+                  bg_opa: TRANSP
+                  on_click:
+                    - script.execute: screen_off
+                  widgets:
+                    - label: {align: CENTER, text: "\uF011", text_color: 0x8A949E}
+              - label:
+                  id: lbl_warn
+                  align: TOP_MID
+                  y: 52
+                  text_font: montserrat_18
+                  text_color: 0xFFB020
+                  text: ""
+                  hidden: true
+              - label:
+                  id: lbl_caption
+                  align: TOP_MID
+                  y: 88
+                  text_font: montserrat_20
+                  text_letter_space: 3
+                  text: ""
+              - obj:
+                  id: single_row
+                  align: TOP_MID
+                  y: 112
+                  width: 448
+                  height: 160
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - button:
+                        id: btn_minus
+                        align: LEFT_MID
+                        width: 88
+                        height: 88
+                        radius: 44
+                        on_click:
+                          - script.execute: {id: adjust_setpoint, which: -1, delta: -1}
+                        on_long_press_repeat:
+                          - script.execute: {id: adjust_setpoint, which: -1, delta: -1}
+                        widgets:
+                          - label: {align: CENTER, text: "", text_font: montserrat_32}
+                    - label:
+                        id: lbl_setpoint
+                        align: CENTER
+                        text_font: font_huge
+                        text: "--"
+                    - button:
+                        id: btn_plus
+                        align: RIGHT_MID
+                        width: 88
+                        height: 88
+                        radius: 44
+                        on_click:
+                          - script.execute: {id: adjust_setpoint, which: -1, delta: 1}
+                        on_long_press_repeat:
+                          - script.execute: {id: adjust_setpoint, which: -1, delta: 1}
+                        widgets:
+                          - label: {align: CENTER, text: "", text_font: montserrat_32}
+              - obj:
+                  id: dual_row
+                  align: TOP_MID
+                  y: 84
+                  width: 448
+                  height: 190
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  hidden: true
+                  widgets:
+                    - obj:
+                        align: LEFT_MID
+                        width: 216
+                        height: 190
+                        bg_color: 0x1B2128
+                        border_width: 0
+                        radius: 16
+                        pad_all: 0
+                        scrollable: false
+                        widgets:
+                          - label: {align: TOP_MID, y: 10, text: "HEAT TO", text_color: 0xFF7A2F, text_letter_space: 3}
+                          - label: {id: lbl_sp_low, align: TOP_MID, y: 36, text_font: font_big, text_color: 0xE8ECF0, text: "--"}
+                          - button:
+                              align: BOTTOM_LEFT
+                              x: 14
+                              y: -12
+                              width: 86
+                              height: 52
+                              on_click:
+                                - script.execute: {id: adjust_setpoint, which: 0, delta: -1}
+                              on_long_press_repeat:
+                                - script.execute: {id: adjust_setpoint, which: 0, delta: -1}
+                              widgets:
+                                - label: {align: CENTER, text: ""}
+                          - button:
+                              align: BOTTOM_RIGHT
+                              x: -14
+                              y: -12
+                              width: 86
+                              height: 52
+                              on_click:
+                                - script.execute: {id: adjust_setpoint, which: 0, delta: 1}
+                              on_long_press_repeat:
+                                - script.execute: {id: adjust_setpoint, which: 0, delta: 1}
+                              widgets:
+                                - label: {align: CENTER, text: ""}
+                    - obj:
+                        align: RIGHT_MID
+                        width: 216
+                        height: 190
+                        bg_color: 0x1B2128
+                        border_width: 0
+                        radius: 16
+                        pad_all: 0
+                        scrollable: false
+                        widgets:
+                          - label: {align: TOP_MID, y: 10, text: "COOL TO", text_color: 0x3EA6FF, text_letter_space: 3}
+                          - label: {id: lbl_sp_high, align: TOP_MID, y: 36, text_font: font_big, text_color: 0xE8ECF0, text: "--"}
+                          - button:
+                              align: BOTTOM_LEFT
+                              x: 14
+                              y: -12
+                              width: 86
+                              height: 52
+                              on_click:
+                                - script.execute: {id: adjust_setpoint, which: 1, delta: -1}
+                              on_long_press_repeat:
+                                - script.execute: {id: adjust_setpoint, which: 1, delta: -1}
+                              widgets:
+                                - label: {align: CENTER, text: ""}
+                          - button:
+                              align: BOTTOM_RIGHT
+                              x: -14
+                              y: -12
+                              width: 86
+                              height: 52
+                              on_click:
+                                - script.execute: {id: adjust_setpoint, which: 1, delta: 1}
+                              on_long_press_repeat:
+                                - script.execute: {id: adjust_setpoint, which: 1, delta: 1}
+                              widgets:
+                                - label: {align: CENTER, text: ""}
+              - label:
+                  id: lbl_now
+                  align: TOP_MID
+                  y: 280
+                  text_font: montserrat_24
+                  text: ""
+              - label:
+                  id: lbl_humidity
+                  align: TOP_MID
+                  y: 312
+                  text_font: montserrat_18
+                  text_color: 0x8A949E
+                  text: ""
+              - button:
+                  id: btn_fan
+                  align: BOTTOM_MID
+                  y: -92
+                  width: 200
+                  height: 50
+                  checked:
+                    bg_color: 0x2F5D46
+                  on_click:
+                    - lambda: |-
+                        auto *c = id(hvac);
+                        const bool on = c->fan_mode.has_value() && *c->fan_mode == climate::CLIMATE_FAN_ON;
+                        auto call = c->make_call();
+                        call.set_fan_mode(on ? climate::CLIMATE_FAN_AUTO : climate::CLIMATE_FAN_ON);
+                        call.perform();
+                  widgets:
+                    - label: {id: lbl_fan, align: CENTER, text: "Fan: Auto"}
+              - obj:
+                  align: BOTTOM_MID
+                  y: -16
+                  width: 448
+                  height: 64
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: FLEX
+                    flex_flow: ROW
+                    flex_align_main: SPACE_BETWEEN
+                    flex_align_cross: CENTER
+                  widgets:
+                    - button:
+                        id: btn_off
+                        width: 104
+                        height: 60
+                        checked: {bg_color: 0x4A5563}
+                        on_click:
+                          - climate.control: {id: hvac, mode: "OFF"}
+                        widgets:
+                          - label: {align: CENTER, text: "Off"}
+                    - button:
+                        id: btn_heat
+                        width: 104
+                        height: 60
+                        checked: {bg_color: 0xC9561A}
+                        on_click:
+                          - climate.control: {id: hvac, mode: HEAT}
+                        widgets:
+                          - label: {align: CENTER, text: "Heat"}
+                    - button:
+                        id: btn_cool
+                        width: 104
+                        height: 60
+                        checked: {bg_color: 0x1F6FBF}
+                        on_click:
+                          - climate.control: {id: hvac, mode: COOL}
+                        widgets:
+                          - label: {align: CENTER, text: "Cool"}
+                    - button:
+                        id: btn_auto
+                        width: 104
+                        height: 60
+                        checked: {bg_color: 0x6B4FBF}
+                        on_click:
+                          - climate.control: {id: hvac, mode: HEAT_COOL}
+                        widgets:
+                          - label: {align: CENTER, text: "Auto"}
+
+        # ------------------------------------------------------------------ right: rooms
+        - obj:
+            id: rooms_panel
+            text_color: 0xE8ECF0
+            x: 480
+            y: 0
+            width: 320
+            height: 480
+            bg_color: 0x171C22
+            border_width: 0
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: {align: TOP_LEFT, x: 20, y: 16, text: "Rooms", text_font: montserrat_24, text_color: 0xE8ECF0}
+              - button:
+                  id: btn_all_rooms
+                  align: TOP_RIGHT
+                  x: -70
+                  y: 10
+                  width: 124
+                  height: 40
+                  radius: 20
+                  checked:
+                    bg_color: 0x2F5D46
+                  on_click:
+                    - select.set: {id: control_room, option: "All rooms"}
+                  widgets:
+                    - label: {align: CENTER, text: "All rooms", text_font: montserrat_18}
+              - button:
+                  align: TOP_RIGHT
+                  x: -12
+                  y: 8
+                  width: 52
+                  height: 44
+                  bg_opa: TRANSP
+                  on_click:
+                    - script.execute: toggle_rooms
+                  widgets:
+                    - label: {align: CENTER, text: "", text_color: 0x8A949E}
+              - obj:
+                  align: TOP_MID
+                  y: 60
+                  width: 304
+                  height: 344
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout: {type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, pad_row: 2}
+                  widgets:
+                    - button:
+                        id: room_0
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 0;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_0_name, align: LEFT_MID, x: 4, text: "${room0}"}
+                          - label: {id: room_0_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_1
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 1;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_1_name, align: LEFT_MID, x: 4, text: "${room1}"}
+                          - label: {id: room_1_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_2
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 2;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_2_name, align: LEFT_MID, x: 4, text: "${room2}"}
+                          - label: {id: room_2_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_3
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 3;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_3_name, align: LEFT_MID, x: 4, text: "${room3}"}
+                          - label: {id: room_3_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_4
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 4;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_4_name, align: LEFT_MID, x: 4, text: "${room4}"}
+                          - label: {id: room_4_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_5
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 5;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_5_name, align: LEFT_MID, x: 4, text: "${room5}"}
+                          - label: {id: room_5_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_6
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 6;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_6_name, align: LEFT_MID, x: 4, text: "${room6}"}
+                          - label: {id: room_6_temp, align: RIGHT_MID, x: -4, text: "--"}
+                    - button:
+                        id: room_7
+                        width: 296
+                        height: 41
+                        radius: 10
+                        bg_color: 0x22303A
+                        bg_opa: TRANSP
+                        on_long_press:
+                          - lambda: id(pending_room) = 7;
+                          - script.execute: room_confirm_show
+                        widgets:
+                          - label: {id: room_7_name, align: LEFT_MID, x: 4, text: "${room7}"}
+                          - label: {id: room_7_temp, align: RIGHT_MID, x: -4, text: "--"}
+              - obj:
+                  align: TOP_MID
+                  y: 408
+                  width: 280
+                  height: 1
+                  bg_color: 0x2A323C
+                  border_width: 0
+                  radius: 0
+              - label: {align: TOP_LEFT, x: 24, y: 418, text: "Outside", text_color: 0x8A949E}
+              - label: {id: lbl_outside_temp, align: TOP_RIGHT, x: -24, y: 418, text: "--", text_color: 0x8A949E}
+              - label:
+                  align: BOTTOM_MID
+                  y: -10
+                  text: "Hold a room to regulate to just that room"
+                  text_font: montserrat_14
+                  text_color: 0x5C6670
+
+        # Shown instead of the panel when it's collapsed.
+        - button:
+            id: rooms_tab
+            align: RIGHT_MID
+            x: 0
+            width: 44
+            height: 120
+            radius: 12
+            bg_color: 0x232A33
+            hidden: true
+            on_click:
+              - script.execute: toggle_rooms
+            widgets:
+              - label: {align: CENTER, text: "", text_color: 0x8A949E}
+        # Asks before a long-pressed room takes control; goes away by itself after 8 s.
+        - obj:
+            id: room_confirm
+            align: CENTER
+            width: 520
+            height: 180
+            radius: 16
+            bg_color: 0x232A33
+            border_width: 2
+            border_color: 0x8A949E
+            pad_all: 0
+            scrollable: false
+            hidden: true
+            widgets:
+              - label: {id: room_confirm_text, align: TOP_MID, y: 28, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+              - button:
+                  align: BOTTOM_LEFT
+                  x: 24
+                  y: -20
+                  width: 220
+                  height: 64
+                  radius: 12
+                  bg_color: 0x3A444F
+                  on_click:
+                    - script.stop: room_confirm_show
+                    - script.execute: room_confirm_hide
+                  widgets:
+                    - label: {align: CENTER, text: "Cancel", text_font: montserrat_24}
+              - button:
+                  align: BOTTOM_RIGHT
+                  x: -24
+                  y: -20
+                  width: 220
+                  height: 64
+                  radius: 12
+                  bg_color: 0x2F5D46
+                  on_click:
+                    - script.stop: room_confirm_show
+                    - lambda: |-
+                        const int i = id(pending_room);
+                        if (i >= 0 && i <= 7) {
+                          auto call = id(control_room).make_call();
+                          call.set_index(i);
+                          call.perform();
+                        }
+                    - script.execute: room_confirm_hide
+                  widgets:
+                    - label: {align: CENTER, text: "Use", text_font: montserrat_24}
+    - id: settings_page
+      bg_color: 0x101418
+      text_color: 0xE8ECF0
+      scrollable: false
+      widgets:
+        - button:
+            align: TOP_LEFT
+            x: 16
+            y: 10
+            width: 124
+            height: 48
+            on_click:
+              - lvgl.page.show: main_page
+            widgets:
+              - label: {align: CENTER, text: "\uF053  Back", text_font: montserrat_20}
+        - label: {align: TOP_MID, x: 0, y: 20, text: "Settings", text_font: montserrat_28, text_color: 0xE8ECF0}
+        - label: {align: TOP_LEFT, x: 24, y: 76, text: "Screen brightness", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - label: {id: set_bright_v, align: TOP_LEFT, x: 370, y: 76, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - slider:
+            id: set_bright
+            align: TOP_LEFT
+            x: 30
+            y: 110
+            width: 320
+            min_value: 10
+            max_value: 100
+            on_release:
+              - number.set: {id: screen_bright, value: !lambda "return x;"}
+        - label: {align: TOP_LEFT, x: 24, y: 144, text: "Dimmed brightness", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - label: {id: set_dim_v, align: TOP_LEFT, x: 370, y: 144, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - slider:
+            id: set_dim
+            align: TOP_LEFT
+            x: 30
+            y: 178
+            width: 320
+            min_value: 0
+            max_value: 50
+            on_release:
+              - number.set: {id: screen_dim, value: !lambda "return x;"}
+        - label: {align: TOP_LEFT, x: 24, y: 212, text: "Dim after", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - label: {id: set_after_v, align: TOP_LEFT, x: 370, y: 212, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - slider:
+            id: set_after
+            align: TOP_LEFT
+            x: 30
+            y: 246
+            width: 320
+            min_value: 10
+            max_value: 600
+            on_release:
+              - number.set: {id: dim_after, value: !lambda "return x;"}
+        - label: {align: TOP_LEFT, x: 24, y: 296, text: "Sensor offset", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 236
+            y: 288
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: sensor_offset, value: !lambda "return id(sensor_offset).state - 0.28;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF068", text_font: montserrat_20}
+        - label: {id: set_offset_v, align: TOP_LEFT, x: 292, y: 296, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 348
+            y: 288
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: sensor_offset, value: !lambda "return id(sensor_offset).state + 0.28;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF067", text_font: montserrat_20}
+        - label: {align: TOP_LEFT, x: 96, y: 356, text: "Freeze below", text_font: montserrat_18, text_color: 0xE8ECF0}
+        - switch:
+            id: set_freeze_sw
+            align: TOP_LEFT
+            x: 24
+            y: 350
+            width: 60
+            height: 30
+            on_change:
+              - lambda: if (x) id(freeze_enabled).turn_on(); else id(freeze_enabled).turn_off();
+        - button:
+            align: TOP_LEFT
+            x: 236
+            y: 346
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: freeze_temp_f, value: !lambda "return id(freeze_temp_f).state - 1;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF068", text_font: montserrat_20}
+        - label: {id: set_freeze_v, align: TOP_LEFT, x: 292, y: 354, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 348
+            y: 346
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: freeze_temp_f, value: !lambda "return id(freeze_temp_f).state + 1;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF067", text_font: montserrat_20}
+        - label: {align: TOP_LEFT, x: 96, y: 414, text: "AC off below", text_font: montserrat_18, text_color: 0xE8ECF0}
+        - switch:
+            id: set_aclock_sw
+            align: TOP_LEFT
+            x: 24
+            y: 408
+            width: 60
+            height: 30
+            on_change:
+              - lambda: if (x) id(ac_lockout_enabled).turn_on(); else id(ac_lockout_enabled).turn_off();
+        - button:
+            align: TOP_LEFT
+            x: 236
+            y: 404
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: ac_lockout_f, value: !lambda "return id(ac_lockout_f).state - 1;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF068", text_font: montserrat_20}
+        - label: {id: set_aclock_v, align: TOP_LEFT, x: 292, y: 412, text: "--", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 348
+            y: 404
+            width: 48
+            height: 42
+            on_click:
+              - number.set: {id: ac_lockout_f, value: !lambda "return id(ac_lockout_f).state + 1;"}
+            widgets:
+              - label: {align: CENTER, text: "\uF067", text_font: montserrat_20}
+        - label: {align: TOP_LEFT, x: 96, y: 440, text: "outside temp", text_font: montserrat_14, text_color: 0x5C6670}
+        - label: {align: TOP_LEFT, x: 430, y: 76, text: "Filter", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - label: {id: set_filter_v, align: TOP_LEFT, x: 430, y: 104, text: "--", text_font: montserrat_18, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_RIGHT
+            x: -24
+            y: 70
+            width: 150
+            height: 48
+            on_long_press:
+              - button.press: filter_replaced_btn
+            widgets:
+              - label: {align: CENTER, text: "Replaced", text_font: montserrat_20}
+        - label: {align: TOP_RIGHT, x: -70, y: 120, text: "(hold)", text_font: montserrat_14, text_color: 0x5C6670}
+        - label: {align: TOP_LEFT, x: 430, y: 150, text: "Today", text_font: montserrat_20, text_color: 0xE8ECF0}
+        - label: {id: set_today_v, align: TOP_LEFT, x: 430, y: 178, text: "--", text_font: montserrat_18, text_color: 0xE8ECF0}
+        - label: {id: set_total_v, align: TOP_LEFT, x: 430, y: 204, text: "--", text_font: montserrat_14, text_color: 0x8A949E}
+        - button:
+            align: TOP_RIGHT
+            x: -24
+            y: 240
+            width: 346
+            height: 52
+            on_click:
+              - script.execute: rooms_open_page
+            widgets:
+              - label: {align: CENTER, text: "Rooms in All rooms  \uF054", text_font: montserrat_20}
+        - label: {id: set_info_v, align: TOP_LEFT, x: 430, y: 310, text: "--", text_font: montserrat_16, text_color: 0x8A949E}
+        - button:
+            align: TOP_LEFT
+            x: 430
+            y: 408
+            width: 164
+            height: 52
+            on_click:
+              - script.execute: screen_off
+            widgets:
+              - label: {align: CENTER, text: "\uF011  Screen off", text_font: montserrat_20}
+        - button:
+            align: TOP_RIGHT
+            x: -24
+            y: 408
+            width: 164
+            height: 52
+            on_long_press:
+              - lambda: App.safe_reboot();
+            widgets:
+              - label: {align: CENTER, text: "Restart (hold)", text_font: montserrat_18}
+    - id: rooms_page
+      bg_color: 0x101418
+      text_color: 0xE8ECF0
+      scrollable: false
+      widgets:
+        - button:
+            align: TOP_LEFT
+            x: 16
+            y: 10
+            width: 124
+            height: 48
+            on_click:
+              - lvgl.page.show: main_page
+            widgets:
+              - label: {align: CENTER, text: "\uF053  Back", text_font: montserrat_20}
+        - label: {align: TOP_MID, x: 0, y: 20, text: "Rooms", text_font: montserrat_28, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_RIGHT
+            x: -16
+            y: 10
+            width: 150
+            height: 48
+            on_click:
+              - script.execute: night_open_page
+            widgets:
+              - label: {align: CENTER, text: "Night  \uF054", text_font: montserrat_20}
+        - label: {align: TOP_LEFT, x: 478, y: 68, text: "All rooms", text_font: montserrat_16, text_color: 0x8A949E}
+        - label: {align: TOP_LEFT, x: 642, y: 68, text: "Bedroom", text_font: montserrat_16, text_color: 0x8A949E}
+        - label: {align: TOP_LEFT, x: 40, y: 96, text: "${room0}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_0_t, align: TOP_LEFT, x: 330, y: 96, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_0
+            align: TOP_LEFT
+            x: 480
+            y: 94
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_0).turn_on(); else id(inc_0).turn_off();
+        - switch:
+            id: bed_sw_0
+            align: TOP_LEFT
+            x: 640
+            y: 94
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_0).turn_on(); else id(bed_0).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 142, text: "${room1}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_1_t, align: TOP_LEFT, x: 330, y: 142, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_1
+            align: TOP_LEFT
+            x: 480
+            y: 140
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_1).turn_on(); else id(inc_1).turn_off();
+        - switch:
+            id: bed_sw_1
+            align: TOP_LEFT
+            x: 640
+            y: 140
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_1).turn_on(); else id(bed_1).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 188, text: "${room2}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_2_t, align: TOP_LEFT, x: 330, y: 188, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_2
+            align: TOP_LEFT
+            x: 480
+            y: 186
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_2).turn_on(); else id(inc_2).turn_off();
+        - switch:
+            id: bed_sw_2
+            align: TOP_LEFT
+            x: 640
+            y: 186
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_2).turn_on(); else id(bed_2).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 234, text: "${room3}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_3_t, align: TOP_LEFT, x: 330, y: 234, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_3
+            align: TOP_LEFT
+            x: 480
+            y: 232
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_3).turn_on(); else id(inc_3).turn_off();
+        - switch:
+            id: bed_sw_3
+            align: TOP_LEFT
+            x: 640
+            y: 232
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_3).turn_on(); else id(bed_3).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 280, text: "${room4}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_4_t, align: TOP_LEFT, x: 330, y: 280, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_4
+            align: TOP_LEFT
+            x: 480
+            y: 278
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_4).turn_on(); else id(inc_4).turn_off();
+        - switch:
+            id: bed_sw_4
+            align: TOP_LEFT
+            x: 640
+            y: 278
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_4).turn_on(); else id(bed_4).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 326, text: "${room5}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_5_t, align: TOP_LEFT, x: 330, y: 326, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_5
+            align: TOP_LEFT
+            x: 480
+            y: 324
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_5).turn_on(); else id(inc_5).turn_off();
+        - switch:
+            id: bed_sw_5
+            align: TOP_LEFT
+            x: 640
+            y: 324
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_5).turn_on(); else id(bed_5).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 372, text: "${room6}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_6_t, align: TOP_LEFT, x: 330, y: 372, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_6
+            align: TOP_LEFT
+            x: 480
+            y: 370
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_6).turn_on(); else id(inc_6).turn_off();
+        - switch:
+            id: bed_sw_6
+            align: TOP_LEFT
+            x: 640
+            y: 370
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_6).turn_on(); else id(bed_6).turn_off();
+        - label: {align: TOP_LEFT, x: 40, y: 418, text: "${room7}", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label: {id: inc_row_7_t, align: TOP_LEFT, x: 330, y: 418, text: "--", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - switch:
+            id: inc_sw_7
+            align: TOP_LEFT
+            x: 480
+            y: 416
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(inc_7).turn_on(); else id(inc_7).turn_off();
+        - switch:
+            id: bed_sw_7
+            align: TOP_LEFT
+            x: 640
+            y: 416
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(bed_7).turn_on(); else id(bed_7).turn_off();
+    - id: night_page
+      bg_color: 0x101418
+      text_color: 0xE8ECF0
+      scrollable: false
+      widgets:
+        - button:
+            align: TOP_LEFT
+            x: 16
+            y: 10
+            width: 124
+            height: 48
+            on_click:
+              - script.execute: rooms_open_page
+            widgets:
+              - label: {align: CENTER, text: "\uF053  Back", text_font: montserrat_20}
+        - label: {align: TOP_MID, x: 0, y: 20, text: "Bedrooms at night", text_font: montserrat_28, text_color: 0xE8ECF0}
+        - switch:
+            id: night_sw
+            align: TOP_LEFT
+            x: 40
+            y: 100
+            width: 72
+            height: 36
+            on_change:
+              - lambda: if (x) id(night_beds).turn_on(); else id(night_beds).turn_off();
+        - label: {align: TOP_LEFT, x: 130, y: 104, text: "Prioritize bedrooms at night", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - label:
+            align: TOP_LEFT
+            x: 40
+            y: 156
+            width: 720
+            long_mode: WRAP
+            text: "At night, All rooms holds only the rooms ticked Bedroom, so a warm living room can't stop the bedrooms being heated (or a cold one stop them being cooled). If no bedroom has a reading, it uses the usual rooms."
+            text_font: montserrat_18
+            text_color: 0x8A949E
+        - label: {align: TOP_LEFT, x: 40, y: 270, text: "Night starts", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 330
+            y: 260
+            width: 56
+            height: 48
+            on_click:
+              - lambda: |-
+                  auto *d = id(night_start);
+                  const int m = (d->hour * 60 + d->minute + 1440 - 30) % 1440;
+                  auto call = d->make_call();
+                  call.set_time(m / 60, m % 60, 0);
+                  call.perform();
+            widgets:
+              - label: {align: CENTER, text: "\uF068", text_font: montserrat_20}
+        - label: {id: night_start_v, align: TOP_LEFT, x: 400, y: 270, width: 140, text: "--", text_align: CENTER, text_font: montserrat_24, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 550
+            y: 260
+            width: 56
+            height: 48
+            on_click:
+              - lambda: |-
+                  auto *d = id(night_start);
+                  const int m = (d->hour * 60 + d->minute + 1440 + 30) % 1440;
+                  auto call = d->make_call();
+                  call.set_time(m / 60, m % 60, 0);
+                  call.perform();
+            widgets:
+              - label: {align: CENTER, text: "\uF067", text_font: montserrat_20}
+        - label: {align: TOP_LEFT, x: 40, y: 340, text: "Night ends", text_font: montserrat_24, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 330
+            y: 330
+            width: 56
+            height: 48
+            on_click:
+              - lambda: |-
+                  auto *d = id(night_end);
+                  const int m = (d->hour * 60 + d->minute + 1440 - 30) % 1440;
+                  auto call = d->make_call();
+                  call.set_time(m / 60, m % 60, 0);
+                  call.perform();
+            widgets:
+              - label: {align: CENTER, text: "\uF068", text_font: montserrat_20}
+        - label: {id: night_end_v, align: TOP_LEFT, x: 400, y: 340, width: 140, text: "--", text_align: CENTER, text_font: montserrat_24, text_color: 0xE8ECF0}
+        - button:
+            align: TOP_LEFT
+            x: 550
+            y: 330
+            width: 56
+            height: 48
+            on_click:
+              - lambda: |-
+                  auto *d = id(night_end);
+                  const int m = (d->hour * 60 + d->minute + 1440 + 30) % 1440;
+                  auto call = d->make_call();
+                  call.set_time(m / 60, m % 60, 0);
+                  call.perform();
+            widgets:
+              - label: {align: CENTER, text: "\uF067", text_font: montserrat_20}
+        - label: {id: night_status_v, align: TOP_LEFT, x: 40, y: 420, width: 720, long_mode: DOT, text: "--", text_font: montserrat_18, text_color: 0x8A949E}
+    - id: data_page
+      bg_color: 0x101418
+      text_color: 0xE8ECF0
+      scrollable: false
+      widgets:
+        - button:
+            align: TOP_LEFT
+            x: 16
+            y: 10
+            width: 124
+            height: 48
+            on_click:
+              - lvgl.page.show: main_page
+            widgets:
+              - label: {align: CENTER, text: "\uF053  Back"}
+        - label: {align: TOP_LEFT, x: 160, y: 20, text: "Data", text_font: montserrat_28}
+        - button:
+            id: data_tab_usage
+            align: TOP_RIGHT
+            x: -16
+            y: 12
+            width: 112
+            height: 44
+            radius: 22
+            checked:
+              bg_color: 0x2F5D46
+            on_click:
+              - script.execute: {id: data_tab, tab: 2}
+            widgets:
+              - label: {align: CENTER, text: "2 weeks", text_font: montserrat_18}
+        - button:
+            id: data_tab_rooms
+            align: TOP_RIGHT
+            x: -136
+            y: 12
+            width: 112
+            height: 44
+            radius: 22
+            checked:
+              bg_color: 0x2F5D46
+            on_click:
+              - script.execute: {id: data_tab, tab: 1}
+            widgets:
+              - label: {align: CENTER, text: "Rooms", text_font: montserrat_18}
+        - button:
+            id: data_tab_today
+            align: TOP_RIGHT
+            x: -256
+            y: 12
+            width: 112
+            height: 44
+            radius: 22
+            checked:
+              bg_color: 0x2F5D46
+            on_click:
+              - script.execute: {id: data_tab, tab: 0}
+            widgets:
+              - label: {align: CENTER, text: "24 hours", text_font: montserrat_18}
+        - obj:
+            id: data_box_today
+            x: 0
+            y: 64
+            width: 800
+            height: 416
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: {align: TOP_LEFT, x: 64, y: 6, text: "\u2022 Served temp", text_font: montserrat_16, text_color: 0xE8ECF0}
+              - label: {align: TOP_LEFT, x: 214, y: 6, text: "\u2022 Heat-to", text_font: montserrat_16, text_color: 0xC9561A}
+              - label: {align: TOP_LEFT, x: 330, y: 6, text: "\u2022 Cool-to", text_font: montserrat_16, text_color: 0x2F7FC0}
+              - label: {align: TOP_LEFT, x: 446, y: 6, text: "\u2022 Outside (right)", text_font: montserrat_16, text_color: 0x6B7480}
+              - label: {id: data_today_sum, align: TOP_RIGHT, x: -68, y: 384, text: "--", text_font: montserrat_16, text_color: 0x8A949E}
+              - label: {align: TOP_LEFT, x: 64, y: 362, text: "24 h ago", text_font: montserrat_14, text_color: 0x5C6670}
+              - label: {align: TOP_LEFT, x: 370, y: 362, text: "12 h ago", text_font: montserrat_14, text_color: 0x5C6670}
+              - label: {align: TOP_RIGHT, x: -68, y: 362, text: "now", text_font: montserrat_14, text_color: 0x5C6670}
+              - label: {align: TOP_LEFT, x: 64, y: 384, text: "Bars: heating / cooling minutes per half hour", text_font: montserrat_14, text_color: 0x5C6670}
+        - obj:
+            id: data_box_rooms
+            x: 0
+            y: 64
+            width: 800
+            height: 416
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            hidden: true
+            widgets:
+              - label: {id: leg_room_0, align: TOP_LEFT, x: 566, y: 14, text: "--", text_font: montserrat_18, text_color: 0xE8ECF0}
+              - label: {id: leg_room_1, align: TOP_LEFT, x: 566, y: 60, text: "--", text_font: montserrat_18, text_color: 0x8A949E}
+              - label: {id: leg_room_2, align: TOP_LEFT, x: 566, y: 106, text: "--", text_font: montserrat_18, text_color: 0xFFB020}
+              - label: {id: leg_room_3, align: TOP_LEFT, x: 566, y: 152, text: "--", text_font: montserrat_18, text_color: 0x4CD07D}
+              - label: {id: leg_room_4, align: TOP_LEFT, x: 566, y: 198, text: "--", text_font: montserrat_18, text_color: 0x3EA6FF}
+              - label: {id: leg_room_5, align: TOP_LEFT, x: 566, y: 244, text: "--", text_font: montserrat_18, text_color: 0xE86FD0}
+              - label: {id: leg_room_6, align: TOP_LEFT, x: 566, y: 290, text: "--", text_font: montserrat_18, text_color: 0xFF7A2F}
+              - label: {id: leg_room_7, align: TOP_LEFT, x: 566, y: 336, text: "--", text_font: montserrat_18, text_color: 0xA98BFF}
+              - label: {align: TOP_LEFT, x: 64, y: 350, text: "24 h ago", text_font: montserrat_14, text_color: 0x5C6670}
+              - label: {align: TOP_RIGHT, x: -256, y: 350, text: "now", text_font: montserrat_14, text_color: 0x5C6670}
+        - obj:
+            id: data_box_usage
+            x: 0
+            y: 64
+            width: 800
+            height: 416
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            hidden: true
+            widgets:
+              - label: {align: TOP_LEFT, x: 64, y: 6, text: "\u2022 Heating hours", text_font: montserrat_16, text_color: 0xFF7A2F}
+              - label: {align: TOP_LEFT, x: 240, y: 6, text: "\u2022 Cooling hours", text_font: montserrat_16, text_color: 0x3EA6FF}
+              - label: {id: data_usage_sum1, align: TOP_LEFT, x: 64, y: 330, text: "--", text_font: montserrat_18, text_color: 0xE8ECF0}
+              - label: {id: data_usage_sum2, align: TOP_LEFT, x: 64, y: 360, text: "--", text_font: montserrat_18, text_color: 0x8A949E}

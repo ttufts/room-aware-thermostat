@@ -1,0 +1,111 @@
+** Drc report for thermostat_jlc.kicad_pcb **
+** Created on 2026-11-25T12:56:12 **
+** Report includes: Errors, Warnings **
+
+** Found 31 DRC violations **
+[lib_footprint_mismatch]: Footprint 'L_Bourns_SRN6045TA' does not match copy in library 'Inductor_SMD'
+    Local override; warning
+    @(146.5750 mm, 77.5000 mm): Footprint L1
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(153.5000 mm, 74.5000 mm): Footprint R8
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(194.5000 mm, 70.5000 mm): Footprint R22
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(178.3250 mm, 64.2000 mm): Footprint C13
+[lib_footprint_issues]: The current configuration does not include the footprint library 'thermostat'
+    Local override; warning
+    @(133.1000 mm, 59.5000 mm): Footprint C9
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(179.0500 mm, 78.0000 mm): Footprint R12
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(151.5000 mm, 78.5375 mm): Footprint C10
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(151.5000 mm, 74.5000 mm): Footprint R7
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(142.0000 mm, 68.5000 mm): Footprint R4
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(194.5000 mm, 68.0000 mm): Footprint R21
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(164.5000 mm, 72.5000 mm): Footprint R14
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(166.6339 mm, 66.9625 mm): Footprint C12
+[lib_footprint_mismatch]: Footprint 'C_1210_3225Metric_Pad1.33x2.70mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(139.4375 mm, 78.5000 mm): Footprint C2
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(148.1500 mm, 73.0000 mm): Footprint C4
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(145.0000 mm, 69.5000 mm): Footprint R3
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(156.3575 mm, 85.0000 mm): Footprint R30
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(164.5000 mm, 76.5000 mm): Footprint R13
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(175.3575 mm, 85.0000 mm): Footprint R34
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(175.5000 mm, 65.2000 mm): Footprint R10
+[lib_footprint_issues]: The current configuration does not include the footprint library 'thermostat'
+    Local override; warning
+    @(148.5000 mm, 70.0000 mm): Footprint U2
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(179.0000 mm, 72.0000 mm): Footprint R11
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(168.6750 mm, 66.9625 mm): Footprint C11
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(153.5000 mm, 78.5375 mm): Footprint C8
+[lib_footprint_issues]: The current configuration does not include the footprint library 'thermostat'
+    Local override; warning
+    @(133.1500 mm, 70.5000 mm): Footprint C1
+[lib_footprint_issues]: The current configuration does not include the footprint library 'thermostat'
+    Local override; warning
+    @(206.9000 mm, 87.6575 mm): Footprint U5
+[lib_footprint_mismatch]: Footprint 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' does not match copy in library 'Resistor_SMD'
+    Local override; warning
+    @(165.8575 mm, 85.0000 mm): Footprint R32
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(155.5000 mm, 78.5375 mm): Footprint C7
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(194.5000 mm, 89.6450 mm): Footprint C21
+[lib_footprint_mismatch]: Footprint 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder' does not match copy in library 'Capacitor_SMD'
+    Local override; warning
+    @(171.0000 mm, 66.9625 mm): Footprint C14
+[lib_footprint_mismatch]: Footprint 'Fuse_1206_3216Metric' does not match copy in library 'Fuse'
+    Local override; warning
+    @(147.0000 mm, 97.9700 mm): Footprint F1
+[lib_footprint_mismatch]: Footprint 'TerminalBlock_Phoenix_MKDS-1,5-5_1x05_P5.00mm_Horizontal' does not match copy in library 'TerminalBlock_Phoenix'
+    Local override; warning
+    @(120.0000 mm, 104.5000 mm): Footprint J1
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** Ignored checks **
+    - Footprint has no courtyard defined
+    - Track endpoint not centered on via
+    - Tuning profile track geometries
+    - Footprint doesn't match symbol's footprint filters
+    - Footprint component type doesn't match footprint pads
+
+** End of Report **

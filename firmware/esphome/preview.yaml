@@ -1,0 +1,224 @@
+# Desktop preview of the UI: same control + UI packages, fake hardware, runs on the Mac (SDL2, headless).
+# It plays a short scripted demo and saves a screenshot of each state, then exits:
+#
+#   ESPHOME_SNAPSHOT_DIR=$PWD/preview-shots .venv/bin/esphome run preview.yaml
+#
+# Needs: brew install sdl2 pkg-config
+
+substitutions:
+  name: thermostat-preview
+  display_id: sdl_display
+  clock_id: host_time
+
+esphome:
+  name: ${name}
+  on_boot:
+    - priority: -200
+      then:
+        - delay: 500ms
+        # Pretend HA sent the room temperatures (°F, converted the same way as the real ones).
+        - lambda: |-
+            const float f[8] = {0, 68.9, 69.6, 66.7, 70.3, 68.4, 69.6, 70.1};
+            sensor::Sensor *s[8] = {nullptr, id(ha_room1), id(ha_room2), id(ha_room3), id(ha_room4), id(ha_room5), id(ha_room6), id(ha_room7)};
+            for (int i = 1; i < 8; i++) s[i]->publish_state(f[i]);
+            id(ha_outside).publish_state(51.0f);
+        - switch.turn_off: night_beds   # keep the shots the same whatever the time of day
+        - select.set: {id: control_room, option: "Living Room"}
+        - climate.control: {id: hvac, mode: HEAT, fan_mode: AUTO, target_temperature_low: !lambda "return (70.0f - 32) * 5 / 9;", target_temperature_high: !lambda "return (76.0f - 32) * 5 / 9;"}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 1-heat}
+        - climate.control: {id: hvac, mode: HEAT_COOL}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 2-auto}
+        - select.set: {id: control_room, option: "All rooms"}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 2b-all-rooms-heating}
+        - lambda: id(ha_room6).publish_state(78.5f);
+        - script.execute: update_control
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 2c-all-rooms-spread}
+        # A long-pressed room asks first.
+        - lambda: id(pending_room) = 6;
+        - script.execute: room_confirm_show
+        - delay: 300ms
+        - snapshot.take: {id: sdl_display, filename: 2c2-room-confirm}
+        - script.stop: room_confirm_show
+        - script.execute: room_confirm_hide
+        # Door pause with the rooms panel out, then collapsed (the status must not hit the clock or icons).
+        - lambda: |-
+            id(hvac)->action = climate::CLIMATE_ACTION_IDLE;
+            id(door_paused) = true;
+            id(ui_refresh).execute();
+        - delay: 200ms
+        - snapshot.take: {id: sdl_display, filename: 2d-door-paused}
+        - script.execute: toggle_rooms
+        - lambda: |-
+            id(hvac)->action = climate::CLIMATE_ACTION_IDLE;
+            id(door_paused) = true;
+            id(ui_refresh).execute();
+        - delay: 200ms
+        - snapshot.take: {id: sdl_display, filename: 2e-door-paused-wide}
+        - script.execute: toggle_rooms
+        - lambda: id(door_paused) = false;
+        - lambda: id(ha_room6).publish_state(69.6f);
+        - lambda: id(ha_room3).publish_state(NAN);
+        - select.set: {id: control_room, option: "Office"}
+        - climate.control: {id: hvac, mode: COOL, fan_mode: "ON"}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 3-cool-fallback}
+        - script.execute: toggle_rooms
+        - climate.control: {id: hvac, mode: "OFF", fan_mode: AUTO}
+        - lambda: id(fake_baseboard) = false;
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 4-off-collapsed}
+        - script.execute: toggle_rooms
+        - lambda: |-
+            id(fake_baseboard) = true;
+            id(heat_today_s) = 4320; id(blower_today_s) = 5100; id(heat_s) = 412000; id(heat_cycles) = 1312;
+            id(filter_s) = 1123200;
+        - script.execute: settings_open
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 5-settings}
+        - script.execute: rooms_open_page
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 6-rooms-page}
+        - script.execute: night_open_page
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 6b-night-page}
+        # Bedrooms at night on the main screen: an all-day window, living room warm.
+        - datetime.time.set: {id: night_start, time: "00:00:00"}
+        - datetime.time.set: {id: night_end, time: "23:59:00"}
+        - switch.turn_on: night_beds
+        - climate.control: {id: hvac, mode: HEAT_COOL, target_temperature_low: !lambda "return (69.0f - 32) * 5 / 9;", target_temperature_high: !lambda "return (72.0f - 32) * 5 / 9;"}
+        - select.set: {id: control_room, option: "All rooms"}
+        - lambda: |-
+            id(ha_room2).publish_state(74.5f);
+            id(ha_room5).publish_state(66.2f);
+        - script.execute: update_control
+        - lvgl.page.show: main_page
+        # The preview never connects to HA, so wait out the 60 s room-settle hold to see a real decision.
+        - delay: 62s
+        - snapshot.take: {id: sdl_display, filename: 6c-night-main}
+        - switch.turn_off: night_beds
+        - climate.control: {id: hvac, mode: "OFF"}
+        - lambda: |-
+            id(ha_room2).publish_state(69.6f);
+            id(ha_room5).publish_state(68.4f);
+        - script.execute: update_control
+        # Fake 24 h / 14 days of history for the Data page
+        - lambda: |-
+            auto now = id(host_time).now();
+            const int32_t slot = now.timestamp / hist::SLOT_S;
+            const int32_t day = hist::days_from_civil(now.year, now.month, now.day_of_month);
+            auto &w = hist::work;
+            hist::reset(w, slot, day);
+            for (int k = 0; k < hist::SLOTS; k++) {
+              const int i = (slot - (hist::SLOTS - 1) + k) % hist::SLOTS;
+              const float hr = now.hour + now.minute / 60.0f - 24.0f + k / 6.0f;
+              const bool night = fmodf(hr + 48.0f, 24.0f) < 6.0f || fmodf(hr + 48.0f, 24.0f) >= 22.0f;
+              const float lo = night ? 66.0f : 69.0f;
+              const float t = lo + 0.6f + 0.7f * sinf(k / 4.0f);
+              w.ctrl[i] = hist::enc(t);
+              w.lo[i] = hist::enc(lo);
+              w.hi[i] = hist::enc(76.0f);
+              w.out[i] = hist::enc(44.0f + 9.0f * sinf((hr - 9.0f) / 24.0f * 6.283f));
+              for (int r = 0; r < hist::NROOM; r++) w.room[r][i] = hist::enc(t - 1.5f + r * 0.5f + 0.6f * sinf(k / 9.0f + r));
+              w.heat[i] = sinf(k / 4.0f) < -0.2f ? (night ? 4 : 8) : 0;
+            }
+            for (int k = 0; k < hist::DAYS; k++) {
+              const int i = (day - k) % hist::DAYS;
+              w.day_heat[i] = 90 + (k * 37) % 150;
+              w.day_cool[i] = k > 9 ? 40 + k * 3 : 0;
+              w.day_blower[i] = w.day_heat[i] + w.day_cool[i] + 20;
+              w.day_out[i] = hist::enc(40.0f + k * 1.5f);
+            }
+        - lvgl.page.show: data_page
+        - script.execute: {id: data_tab, tab: 0}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 8-data-24h}
+        - script.execute: {id: data_tab, tab: 1}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 9-data-rooms}
+        - script.execute: {id: data_tab, tab: 2}
+        - delay: 1s
+        - snapshot.take: {id: sdl_display, filename: 10-data-2weeks}
+        - lvgl.page.show: main_page
+        - climate.control: {id: hvac, mode: HEAT_COOL}
+        - select.set: {id: control_room, option: "All rooms"}
+        - lambda: id(ha_room3).publish_state(47.0f);
+        - script.execute: update_control
+        - delay: 1500ms
+        - snapshot.take: {id: sdl_display, filename: 7-freeze}
+        - delay: 500ms
+        - lambda: exit(0);
+
+host:
+
+logger:
+  level: INFO
+
+api:
+
+time:
+  - platform: host
+    id: host_time
+    timezone: America/New_York
+
+display:
+  - platform: sdl
+    id: sdl_display
+    headless: true
+    update_interval: never
+    auto_clear_enabled: false
+    dimensions:
+      width: 800
+      height: 480
+
+# Stand-ins for crowpanel-v13.yaml and baseboard.yaml
+output:
+  - platform: template
+    id: backlight_out
+    type: float
+    write_action: []
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_out
+    restore_mode: ALWAYS_ON
+
+globals:
+  - id: fake_baseboard
+    type: bool
+    initial_value: "true"
+
+switch:
+  - {platform: template, id: relay_w1, optimistic: true}
+  - {platform: template, id: relay_y1, optimistic: true}
+  - {platform: template, id: relay_g, optimistic: true}
+
+binary_sensor:
+  - {platform: template, id: ac_power, lambda: return true;}
+  - {platform: template, id: baseboard_ok, lambda: return id(fake_baseboard);}
+
+sensor:
+  - platform: template
+    id: local_temp
+    unit_of_measurement: °C
+    lambda: return (70.8f - 32) * 5 / 9;
+    update_interval: 2s
+  - platform: template
+    id: local_humidity
+    unit_of_measurement: "%"
+    lambda: return 44.0f;
+    update_interval: 2s
+
+number:
+  - {platform: template, id: sensor_offset, min_value: -5, max_value: 5, step: 0.1, initial_value: 0, optimistic: true}
+
+packages:
+  control: !include common/control.yaml
+  control_logic: !include common/control_logic.yaml
+  protect: !include common/protect.yaml
+  history: !include common/history.yaml
+  ui: !include common/ui.yaml

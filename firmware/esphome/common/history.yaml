@@ -1,0 +1,79 @@
+# Data page history: samples every minute into common/history.h, persists every 10 minutes, draws the charts.
+# The panel records this itself (ESPHome can't read HA's history), so it starts empty and fills in.
+
+esphome:
+  includes:
+    - common/history.h
+  build_flags:
+    - -DLV_USE_CHART=1   # LVGL's chart widget (ESPHome's LVGL config doesn't offer it)
+  on_boot:
+    - priority: -150     # after ui.yaml has set ui_ready
+      then:
+        - lambda: |-
+            hist::load();
+            hist::init(id(data_box_today), id(data_box_rooms), id(data_box_usage));
+        - script.execute: data_refresh
+
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          auto now = id(${clock_id}).now();
+          if (!now.is_valid()) return;
+          auto F = [](float c) { return std::isnan(c) ? NAN : c * 9.0f / 5.0f + 32.0f; };
+          const int32_t day = hist::days_from_civil(now.year, now.month, now.day_of_month);
+          const float rooms[hist::NROOM] = {F(id(local_temp).state), F(id(ha_room1).state), F(id(ha_room2).state),
+                                            F(id(ha_room3).state), F(id(ha_room4).state), F(id(ha_room5).state),
+                                            F(id(ha_room6).state), F(id(ha_room7).state)};
+          auto *c = id(hvac);
+          const bool off = c->mode == climate::CLIMATE_MODE_OFF;
+          const bool heat_sp = !off && c->mode != climate::CLIMATE_MODE_COOL;
+          const bool cool_sp = !off && c->mode != climate::CLIMATE_MODE_HEAT;
+          const bool live = id(baseboard_ok).state && id(ac_power).state;
+          const bool w = live && id(relay_w1).state, y = live && id(relay_y1).state, g = live && id(relay_g).state;
+          if (hist::tick(hist::work, now.timestamp, day, F(id(control_temp).state), F(id(ha_outside).state),
+                         heat_sp ? F(c->target_temperature_low) : NAN, cool_sp ? F(c->target_temperature_high) : NAN,
+                         rooms, w, y, w || y || g))
+            hist::save();
+      - script.execute: data_refresh
+
+script:
+  - id: data_refresh
+    then:
+      - lambda: |-
+          if (!id(ui_ready)) return;
+          hist::refresh();
+          char b[96];
+          float h, c, bl, o;
+          hist::totals(1, h, c, bl, o);
+          snprintf(b, sizeof(b), "Today: heat %.1f h, cool %.1f h", h, c);
+          lv_label_set_text(id(data_today_sum), b);
+          hist::totals(7, h, c, bl, o);
+          if (std::isnan(o)) snprintf(b, sizeof(b), "Last 7 days: heat %.1f h, cool %.1f h, blower %.1f h", h, c, bl);
+          else snprintf(b, sizeof(b), "Last 7 days: heat %.1f h, cool %.1f h, blower %.1f h, %.0f° outside on average", h, c, bl, o);
+          lv_label_set_text(id(data_usage_sum1), b);
+          hist::totals(14, h, c, bl, o);
+          snprintf(b, sizeof(b), "Last 14 days: heat %.1f h (%.1f h a day), cool %.1f h", h, h / 14.0f, c);
+          lv_label_set_text(id(data_usage_sum2), b);
+          static const char *const NAMES[8] = {"${room0}", "${room1}", "${room2}", "${room3}", "${room4}", "${room5}", "${room6}", "${room7}"};
+          const float t[8] = {id(local_temp).state, id(ha_room1).state, id(ha_room2).state, id(ha_room3).state,
+                              id(ha_room4).state, id(ha_room5).state, id(ha_room6).state, id(ha_room7).state};
+          lv_obj_t *leg[8] = {id(leg_room_0), id(leg_room_1), id(leg_room_2), id(leg_room_3), id(leg_room_4), id(leg_room_5), id(leg_room_6), id(leg_room_7)};
+          for (int i = 0; i < 8; i++) {
+            if (std::isnan(t[i])) snprintf(b, sizeof(b), "%s  --", NAMES[i]);
+            else snprintf(b, sizeof(b), "%s  %.1f°", NAMES[i], t[i] * 9.0f / 5.0f + 32.0f);
+            lv_label_set_text(leg[i], b);
+          }
+
+  - id: data_tab
+    parameters:
+      tab: int
+    then:
+      - lambda: |-
+          lv_obj_t *box[3] = {id(data_box_today), id(data_box_rooms), id(data_box_usage)};
+          lv_obj_t *btn[3] = {id(data_tab_today), id(data_tab_rooms), id(data_tab_usage)};
+          for (int i = 0; i < 3; i++) {
+            if (i == tab) { lv_obj_remove_flag(box[i], LV_OBJ_FLAG_HIDDEN); lv_obj_add_state(btn[i], LV_STATE_CHECKED); }
+            else { lv_obj_add_flag(box[i], LV_OBJ_FLAG_HIDDEN); lv_obj_remove_state(btn[i], LV_STATE_CHECKED); }
+          }
+      - script.execute: data_refresh
